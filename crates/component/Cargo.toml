@@ -3,6 +3,7 @@ name = "zxcide-component"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+readme = "README.md"
 publish = false
 
 [lib]

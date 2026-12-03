@@ -3,6 +3,7 @@ name = "zxcide-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+readme = "README.md"
 
 [[bin]]
 name = "zxcide"
