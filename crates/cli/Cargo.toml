@@ -3,7 +3,11 @@ name = "zxcide-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 readme = "README.md"
+description = "Command-line codec for the ZXC v9 lossless compression format: encode, decode, test, info, and range extraction."
+keywords = ["compression", "zxc", "cli", "encode", "decode"]
+categories = ["compression", "command-line-utilities"]
 
 [[bin]]
 name = "zxcide"
@@ -23,6 +27,6 @@ transports = ["flume", "kanal", "crossfire", "rayon"]
 clap = { version = "4", features = ["derive"] }
 tempfile = "3"
 tracy-client = { workspace = true, optional = true }
-zxcide = { path = "../codec" }
-zxcide-seek = { path = "../seek" }
-zxcide-parallel = { path = "../parallel" }
+zxcide = { workspace = true }
+zxcide-seek = { workspace = true }
+zxcide-parallel = { workspace = true }

@@ -3,7 +3,11 @@ name = "zxcide-parallel"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 readme = "README.md"
+description = "Bounded, ordered multi-worker encode and decode pipelines for zxcide, producing byte-identical archives regardless of worker count."
+keywords = ["compression", "zxc", "parallel", "pipeline"]
+categories = ["compression", "concurrency"]
 
 [features]
 ledger = ["zxcide/ledger"]
@@ -20,10 +24,10 @@ flume = { version = "0.12", default-features = false, optional = true }
 kanal = { version = "0.1", default-features = false, optional = true }
 rayon = { version = "1.12", optional = true }
 tracy-client = { workspace = true, optional = true }
-zxcide = { path = "../codec" }
+zxcide = { workspace = true }
 
 [dev-dependencies]
-zxcide-seek = { path = "../seek" }
+zxcide-seek = { workspace = true }
 tempfile = "3"
 criterion = { version = "0.8", default-features = false }
 

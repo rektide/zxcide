@@ -3,7 +3,11 @@ name = "zxcide"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 readme = "README.md"
+description = "Pure, safe Rust implementation of the ZXC v9 lossless compression format: streaming encoder and decoder, dictionaries, and optional SIMD."
+keywords = ["compression", "zxc", "lossless", "codec"]
+categories = ["compression", "encoding"]
 
 [features]
 ledger = []
