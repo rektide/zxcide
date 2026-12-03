@@ -1,3 +1,7 @@
+//! Workspace automation: pinned-C interop cross-checks, Criterion benchmarks,
+//! WebAssembly component builds and validation, profiling captures, the
+//! byte-movement ledger, and libFuzzer smoke runs.
+
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, ValueEnum};
 use serde_json::Value;

@@ -1,3 +1,11 @@
+//! `zxcide` command-line tool for ZXC v9 archives.
+//!
+//! `encode`, `decode`, and `test` stream through files or standard I/O,
+//! optionally through the bounded parallel pipeline; `range` copies plaintext
+//! byte spans out of seek-indexed archives; `info` reports indexed frame
+//! metadata without decoding block payloads. Named outputs are published
+//! atomically via a temporary file in the destination directory.
+
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::{
     fs::File,

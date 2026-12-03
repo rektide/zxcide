@@ -1,4 +1,27 @@
 //! Positioned reads of indexed ZXC v9 frames, including concatenated archives.
+//!
+//! # Example
+//!
+//! ```
+//! use std::io;
+//! use zxcide::{EncodeOptions, encode};
+//! use zxcide_seek::Archive;
+//!
+//! fn main() -> io::Result<()> {
+//!     let mut archive = Vec::new();
+//!     encode(
+//!         &b"hello indexed ZXC"[..],
+//!         &mut archive,
+//!         EncodeOptions { seekable: true, ..Default::default() },
+//!     )?;
+//!
+//!     let indexed = Archive::open(&archive[..])?;
+//!     let mut excerpt = Vec::new();
+//!     indexed.copy_range(6..13, &[], &mut excerpt)?;
+//!     assert_eq!(excerpt, b"indexed");
+//!     Ok(())
+//! }
+//! ```
 #![forbid(unsafe_code)]
 
 use std::{
@@ -25,8 +48,10 @@ const MAX_FRAMES: usize = 1 << 20;
 /// Keep its length and contents stable for the entire life of an [`Archive`].
 /// Sharing an archive across threads requires a `Sync` source.
 pub trait ReadAt {
+    /// The source's total length in bytes.
     fn len(&self) -> io::Result<u64>;
 
+    /// Whether the source has zero length.
     fn is_empty(&self) -> io::Result<bool> {
         Ok(self.len()? == 0)
     }
@@ -97,6 +122,7 @@ pub struct FileSource {
     length: u64,
 }
 impl FileSource {
+    /// Open the file read-only and keep its length for positioned reads.
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
         let file = File::open(path)?;
         let length = file.metadata()?.len();
@@ -128,11 +154,17 @@ impl ReadAt for FileSource {
 /// proof of payload integrity.
 #[derive(Clone, Debug)]
 pub struct FrameInfo {
+    /// Uncompressed size of the frame in bytes.
     pub plain_size: u64,
+    /// On-disk size of the frame in bytes.
     pub compressed_size: u64,
+    /// Uncompressed block size in bytes.
     pub block_size: usize,
+    /// Number of data blocks in the frame.
     pub blocks: u64,
+    /// Whether the frame's blocks carry checksums.
     pub checksum: bool,
+    /// ID of the dictionary the frame requires, if any.
     pub dictionary_id: Option<u32>,
     header: FrameHeader,
     disk_start: u64,
@@ -185,10 +217,12 @@ impl<S: ReadAt> Archive<S> {
         self.len
     }
 
+    /// Whether the archive has no uncompressed bytes.
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
 
+    /// Frame metadata in archive order.
     pub fn frames(&self) -> &[FrameInfo] {
         &self.frames
     }

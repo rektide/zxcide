@@ -1,3 +1,13 @@
+//! WebAssembly Component exposing the ZXC v9 codec as
+//! `zxcide:codec/buffers@0.1.0` (WIT world in `crates/component/wit/codec.wit`).
+//!
+//! The exported `encode` and `decode` operations take and return `list<u8>`
+//! with no host imports; each buffers a whole job in memory and supports
+//! dictionary-free archives. This crate is Wasm-only: the
+//! `#![cfg(target_arch = "wasm32")]` below compiles it as an empty crate on
+//! other targets, so document it with
+//! `cargo doc -p zxcide-component --target wasm32-unknown-unknown`.
+
 #![cfg(target_arch = "wasm32")]
 
 wit_bindgen::generate!({ world: "codec" });

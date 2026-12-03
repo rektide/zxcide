@@ -1,5 +1,24 @@
 //! Bounded, ordered streaming ZXC encoding and decoding. Stream I/O remains
 //! on the caller's thread; only independent data blocks are sent to workers.
+//!
+//! # Example
+//!
+//! ```
+//! use std::io;
+//! use zxcide::{DecodeOptions, EncodeOptions};
+//! use zxcide_parallel::{Backend, Config, decode, encode};
+//!
+//! fn main() -> io::Result<()> {
+//!     let config = Config { workers: 4, slots: 8, backend: Backend::Crossbeam };
+//!     let mut archive = Vec::new();
+//!     encode(&b"hello parallel ZXC"[..], &mut archive, EncodeOptions::default(), config)?;
+//!
+//!     let mut plain = Vec::new();
+//!     decode(&archive[..], &mut plain, DecodeOptions::default(), config)?;
+//!     assert_eq!(plain, b"hello parallel ZXC");
+//!     Ok(())
+//! }
+//! ```
 #![forbid(unsafe_code)]
 
 use std::io::{self, Read, Write};
@@ -25,11 +44,16 @@ mod scheduler_tests;
 /// The transport used for multi-worker operations.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Backend {
+    /// Built-in crossbeam-channel transport.
     #[default]
     Crossbeam,
+    /// flume transport (feature `flume`).
     Flume,
+    /// kanal transport (feature `kanal`).
     Kanal,
+    /// crossfire transport (feature `crossfire`).
     Crossfire,
+    /// Fixed-batch rayon transport (feature `rayon`).
     Rayon,
 }
 
@@ -49,6 +73,7 @@ impl Backend {
         ]
     }
 
+    /// The lowercase transport name, as accepted by the CLI.
     pub const fn name(self) -> &'static str {
         match self {
             Self::Crossbeam => "crossbeam",
@@ -65,8 +90,11 @@ impl Backend {
 /// is outside this bound, as is the private scratch of each worker.
 #[derive(Clone, Copy, Debug)]
 pub struct Config {
+    /// Worker threads; one worker instead runs on the caller's thread.
     pub workers: usize,
+    /// Maximum blocks admitted but not yet written.
     pub slots: usize,
+    /// Transport used when workers exceed one.
     pub backend: Backend,
 }
 
@@ -81,7 +109,9 @@ impl Default for Config {
 }
 
 impl Config {
+    /// Largest accepted worker count.
     pub const MAX_WORKERS: usize = 256;
+    /// Largest accepted slot count.
     pub const MAX_SLOTS: usize = 256;
 
     /// Validate bounds and feature availability without starting any workers.

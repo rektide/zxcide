@@ -43,7 +43,9 @@ impl Sections {
 /// Plaintext and the verified checksum (if any) of one block.
 #[derive(Debug)]
 pub struct VerifiedBlock<'a> {
+    /// The block's verified plaintext.
     pub bytes: &'a [u8],
+    /// The verified checksum, present only when the frame has checksums.
     pub checksum: Option<u32>,
 }
 
@@ -55,6 +57,7 @@ pub struct OwnedVerifiedBlock {
 }
 
 impl OwnedVerifiedBlock {
+    /// Borrow the owned block as a [`VerifiedBlock`].
     pub fn as_verified(&self) -> VerifiedBlock<'_> {
         VerifiedBlock {
             bytes: &self.buffer[..self.plain_len],

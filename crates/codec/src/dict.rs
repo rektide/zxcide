@@ -47,6 +47,7 @@ impl Dictionary {
             match_seed: OnceLock::new(),
         })
     }
+    /// The ID frames reference to select this dictionary (zero is a valid ID).
     pub fn id(&self) -> u32 {
         self.id
     }

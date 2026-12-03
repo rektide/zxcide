@@ -1,4 +1,26 @@
 //! Native, block-bounded ZXC v9 compression and decompression.
+//!
+//! # Example
+//!
+//! ```
+//! use std::io;
+//! use zxcide::{DecodeOptions, EncodeOptions, Mode, decode, encode};
+//!
+//! fn main() -> io::Result<()> {
+//!     let mut archive = Vec::new();
+//!     let enc_opts = EncodeOptions {
+//!         mode: Mode::Dense,
+//!         seekable: true,
+//!         ..Default::default()
+//!     };
+//!     encode(&b"hello ZXC"[..], &mut archive, enc_opts)?;
+//!
+//!     let mut plain = Vec::new();
+//!     decode(&archive[..], &mut plain, DecodeOptions::default())?;
+//!     assert_eq!(plain, b"hello ZXC");
+//!     Ok(())
+//! }
+//! ```
 #![forbid(unsafe_code)]
 
 #[cfg(feature = "ledger")]
@@ -15,6 +37,7 @@ macro_rules! probe {
 }
 #[cfg(not(feature = "ledger"))]
 #[macro_export]
+/// Include nothing: the probe only contributes diagnostics in ledger builds.
 macro_rules! probe {
     ($body:block) => {};
 }
@@ -46,6 +69,7 @@ macro_rules! resize_zero {
 }
 #[cfg(not(feature = "ledger"))]
 #[macro_export]
+/// Plain `resize`: diagnostics apply only in ledger builds.
 macro_rules! resize_zero {
     ($buf:ident, $len:expr) => {
         $buf.resize($len, 0)

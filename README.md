@@ -233,6 +233,15 @@ Install `cargo-nextest` with `cargo install --locked cargo-nextest`, or run `car
 
 The [upstream v9 conformance corpus](https://github.com/hellobertrand/zxc/tree/2992c28e6e1df07feec0cb39678a6d4a9665c6bb/tests/conformance) is vendored under its [BSD-3-Clause license](LICENSE). Tests verify all 18 valid archives against reference plaintext and check all 35 invalid fixtures against sequential-reader expectations (`sek_forged_entry` is expected to decode sequentially; its defect is caught by a range reader).
 
+### Rustdoc
+
+```sh
+RUSTDOCFLAGS="-D rustdoc::all" cargo doc --no-deps --locked --workspace --exclude zxcide-component
+RUSTDOCFLAGS="-D rustdoc::all" cargo doc --no-deps --locked -p zxcide-component --target wasm32-unknown-unknown
+```
+
+`zxcide-component` is Wasm-only, so it is documented for `wasm32-unknown-unknown` (install with `rustup target add wasm32-unknown-unknown`); on other targets the crate compiles as empty. Library crates carry runnable doctests, exercised by the `cargo test --doc` commands above.
+
 ### Cross-architecture QEMU checks
 
 See [Linux codec correctness under QEMU](doc/testing/linux-qemu.md) to run the ARM64 (NEON) and baseline RISC-V (`riscv64gc`) CI test matrix locally, both with and without `merge-simd`.

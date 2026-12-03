@@ -1,23 +1,31 @@
 use crate::{BlockDecoder, BlockEncoder, Dictionary, EncodedBlock, VerifiedBlock, bad, require, wire::*};
 use std::io::{self, Read, Write};
 
+/// Encoder policy. Every mode falls back to a raw block when compression
+/// would expand it.
 #[derive(Clone, Copy, Debug, Default)]
 pub enum Mode {
+    /// Greedy LZ matches with split token and offset streams.
     #[default]
     Split,
+    /// Greedy LZ matches with fixed-width packed sequence words.
     Packed,
     /// SPL with a deeper match search and size-priced RLE and PivCo sections.
     Dense,
 }
 
+/// Settings for one encoded frame.
 #[derive(Clone, Copy, Debug)]
 pub struct EncodeOptions<'a> {
     /// log2(block size), from 12 (4 KiB) to 21 (2 MiB).
     pub block_log: u8,
+    /// Match-search policy and stream layout.
     pub mode: Mode,
+    /// Emit per-block checksums and a frame digest.
     pub checksum: bool,
     /// Emit a seek index. Requires four extra bytes of memory per block.
     pub seekable: bool,
+    /// Dictionary referenced by the frame, matched by ID on decode.
     pub dictionary: Option<&'a Dictionary>,
 }
 impl Default for EncodeOptions<'_> {
@@ -32,6 +40,7 @@ impl Default for EncodeOptions<'_> {
     }
 }
 
+/// Settings for decoding one or more concatenated frames.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DecodeOptions<'a> {
     /// Resolved by ID on each frame. ID zero is a valid ID.
@@ -143,6 +152,7 @@ impl<'a> EncodeFrame<'a> {
         })
     }
 
+    /// The frame's uncompressed block size in bytes.
     pub fn block_size(&self) -> usize {
         self.frame.block_size()
     }
@@ -195,6 +205,8 @@ pub struct Encoder {
     sizes: Vec<u32>,
 }
 impl Encoder {
+    /// Encode a complete frame, reusing this workspace across jobs. The
+    /// caller owns flushing the writer.
     pub fn encode(&mut self, mut r: impl Read, mut w: impl Write, opt: EncodeOptions<'_>) -> io::Result<()> {
         zone!("encode frame");
         let mut frame = EncodeFrame::start(&mut w, opt, &mut self.sizes)?;
@@ -242,6 +254,7 @@ impl DecodeFrame {
         }))
     }
 
+    /// The validated header of the frame being decoded.
     pub fn header(&self) -> FrameHeader {
         self.frame
     }
@@ -311,6 +324,8 @@ pub struct Decoder {
     block: BlockDecoder,
 }
 impl Decoder {
+    /// Decode all concatenated frames, reusing this workspace across jobs.
+    /// The caller owns flushing the writer.
     pub fn decode(&mut self, mut r: impl Read, mut w: impl Write, opt: DecodeOptions<'_>) -> io::Result<()> {
         let mut total = 0;
         let mut first = true;

@@ -4,12 +4,19 @@ use crate::{Dictionary, bad, require};
 use std::io;
 
 pub(crate) const MAGIC: [u8; 4] = 0x9cb02ef5u32.to_le_bytes();
+/// Frame header size in bytes.
 pub const FRAME_HEADER_SIZE: usize = 16;
+/// Size in bytes of every block header (data, seek, or EOF).
 pub const BLOCK_HEADER_SIZE: usize = 8;
+/// Per-block RapidHash checksum size in bytes.
 pub const CHECKSUM_SIZE: usize = 4;
+/// Frame footer digest size in bytes.
 pub const DIGEST_SIZE: usize = 8;
+/// Data blocks per seek group.
 pub const SEEK_GROUP_BLOCKS: usize = 64;
+/// Seek group anchor size in bytes.
 pub const SEEK_ANCHOR_SIZE: usize = 8;
+/// Seek table entry size in bytes.
 pub const SEEK_ENTRY_SIZE: usize = 4;
 
 /// Validated settings of an independent frame.
@@ -22,6 +29,7 @@ pub struct FrameHeader {
 }
 
 impl FrameHeader {
+    /// Parse and validate a raw 16-byte frame header.
     pub fn parse(h: [u8; FRAME_HEADER_SIZE]) -> io::Result<Self> {
         require(h[..4] == MAGIC, "bad ZXC magic or trailing data")?;
         require(h[4] == 9, "unsupported ZXC version")?;
@@ -43,18 +51,22 @@ impl FrameHeader {
         })
     }
 
+    /// Uncompressed block size in bytes.
     pub fn block_size(self) -> usize {
         self.block_size
     }
 
+    /// Whether data blocks carry checksums and the footer a digest.
     pub fn checksum(self) -> bool {
         self.checksum
     }
 
+    /// Whether the frame ends with a seek table.
     pub fn seekable(self) -> bool {
         self.seekable
     }
 
+    /// The required dictionary's ID, if any (zero is a valid ID).
     pub fn dictionary_id(self) -> Option<u32> {
         self.dictionary_id
     }
@@ -86,6 +98,7 @@ pub struct DataBlockHeader {
 }
 
 impl DataBlockHeader {
+    /// Parse and validate a data block header against the frame settings.
     pub fn parse(h: [u8; BLOCK_HEADER_SIZE], frame: FrameHeader) -> io::Result<Self> {
         let size = u32::from_le_bytes(h[3..7].try_into().unwrap());
         require(h == block_header(h[0], size), "invalid block header")?;
@@ -105,11 +118,13 @@ impl DataBlockHeader {
         self.disk_size() - BLOCK_HEADER_SIZE
     }
 
+    /// Bytes the block occupies on disk, including its header and any checksum.
     pub fn disk_size(self) -> usize {
         self.frame.block_overhead() + self.payload_size
     }
 }
 
+/// Validate an end-of-frame block header.
 pub fn validate_eof_header(h: [u8; BLOCK_HEADER_SIZE]) -> io::Result<()> {
     require(h == block_header(255, 0), "invalid EOF block header")
 }
@@ -125,6 +140,7 @@ pub fn seek_table_len(blocks: u64) -> io::Result<u64> {
     )
 }
 
+/// Validate a seek table block header for a table of `table_len` payload bytes.
 pub fn validate_seek_header(h: [u8; BLOCK_HEADER_SIZE], table_len: u64) -> io::Result<()> {
     require(h == seek_header(table_len), "invalid seek table header")
 }
@@ -197,6 +213,7 @@ pub struct FooterWidths {
 }
 
 impl FooterWidths {
+    /// Parse the footer's final byte into its size-field widths.
     pub fn parse(last: u8) -> io::Result<Self> {
         require(last & 0x88 == 0, "reserved footer length bits")?;
         Ok(Self {

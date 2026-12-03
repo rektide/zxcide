@@ -12,6 +12,7 @@ jobs:
         with:
           tool: wasm-tools@1.245.1
       - run: cargo clippy --locked -p zxcide-component --target wasm32-unknown-unknown -- -D warnings
+      - run: RUSTDOCFLAGS="-D rustdoc::all" cargo doc --no-deps --locked -p zxcide-component --target wasm32-unknown-unknown
       - name: Exercise all release variants through the same WIT API
         run: |
           for variant in scalar simd128 relaxed-simd; do
@@ -30,6 +31,10 @@ jobs:
       - run: rustup update stable && rustup default stable
       - run: sha256sum --quiet -c tests/conformance/v9/vectors.sha256
       - run: cargo fmt --all --check && cargo clippy --locked --all-targets --all-features -- -D warnings
+      - name: Deny rustdoc warnings
+        run: |
+          RUSTDOCFLAGS="-D rustdoc::all" cargo doc --no-deps --locked --workspace --exclude zxcide-component
+          RUSTDOCFLAGS="-D rustdoc::all" cargo doc --no-deps --locked --workspace --exclude zxcide-component --all-features
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest@0.9.122
