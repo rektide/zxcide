@@ -6,6 +6,7 @@ resource: /doc/profiling/README.md
 status: draft
 generated: { by: 'model:openai/gpt-6.2-astra', at: 2026-11-19 }
 sources:
+  - { resource: 'opencode://ses_db14817d2ffeCHdde0pZkS6J2M', title: Linked the optimization practice report and its worked Fearless example }
   - { resource: 'opencode://ses_df8fd29afffepXs04yCk9DZsqv', title: Linked the decode trials, landed comparisons, and consolidated handoff }
   - { resource: 'opencode://ses_df935c64bffeMLcYFZfIGlqQvI', title: Linked the paired two-group AVX2 PivCo merge trial }
   - { resource: 'opencode://ses_df9f765f0ffel0TKk8pDiPlkN2', title: Linked the checked result for the width-three shuffle }
@@ -33,6 +34,8 @@ For byte traffic, run `cargo xtask ledger --component`. The [byte-movement ledge
 ## Compare compression and fixed-archive CLI decode
 
 For the latest decode work, start with the [decode-throughput handoff](../../design/decode-throughput/handoff0.sol.md). It records the landed kernels, rejected trials, direct Rust–C comparisons, and the next experiments worth running.
+
+For a porting-oriented account, see [zxcide optimization practice](../../design/decode-throughput/optimization-practice0.sol.md): the scalar and SIMD kernels, what Fearless supplies, a runnable gather example, and the measurements behind the choices.
 
 The [2026-11-20 status report](silesia-status-20261120.md) compares all 12 Silesia files against pinned C and the saved Rust baseline at `1,2,3,4,6,8,12,16` decode workers, and summarizes which profiling experiments shipped.
 
