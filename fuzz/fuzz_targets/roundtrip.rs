@@ -13,6 +13,7 @@ fuzz_target!(|data: &[u8]| {
         checksum: flags & 4 != 0,
         seekable: flags & 8 != 0,
         dictionary: None,
+        favor_decode_speed: (flags & 16 != 0).then_some(25),
     };
     encode(bytes, &mut encoded, opt).unwrap();
     let mut plain = Vec::new();

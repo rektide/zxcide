@@ -27,6 +27,21 @@ pub struct EncodeOptions<'a> {
     pub seekable: bool,
     /// Dictionary referenced by the frame, matched by ID on decode.
     pub dictionary: Option<&'a Dictionary>,
+    /// Optional SPL block-growth budget (`1..=100` percent) for splitting long
+    /// matches (`len >= 20`) into `<= 19`-byte inline chains for faster
+    /// decoding.
+    ///
+    /// - `None` (default): preserve normal match lengths.
+    /// - `Some(pct)` (`1..=100`): permit up to `pct`% compressed block-payload
+    ///   growth (still falling back to RAW if the unsplit block does not
+    ///   compress, and never exceeding `plain.len() - 1`). Ignored for
+    ///   [`Mode::Packed`], which already encodes match lengths up to 260
+    ///   inline.
+    ///
+    /// Values outside `1..=100` are rejected with [`io::ErrorKind::InvalidInput`]
+    /// by [`EncodeFrame::start`] (and therefore [`encode`] and
+    /// [`Encoder::encode`]).
+    pub favor_decode_speed: Option<u8>,
 }
 impl Default for EncodeOptions<'_> {
     fn default() -> Self {
@@ -36,6 +51,7 @@ impl Default for EncodeOptions<'_> {
             checksum: true,
             seekable: false,
             dictionary: None,
+            favor_decode_speed: None,
         }
     }
 }
@@ -130,6 +146,12 @@ impl<'a> EncodeFrame<'a> {
     pub fn start(w: &mut impl Write, opt: EncodeOptions<'_>, sizes: &'a mut Vec<u32>) -> io::Result<Self> {
         if !(12..=21).contains(&opt.block_log) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "block_log must be 12..=21"));
+        }
+        if opt.favor_decode_speed.is_some_and(|pct| !(1..=100).contains(&pct)) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "favor_decode_speed must be 1..=100",
+            ));
         }
         let mut h = [0; FRAME_HEADER_SIZE];
         h[..4].copy_from_slice(&MAGIC);

@@ -1,6 +1,6 @@
 //! Bounded hash-chain search and approximate bit-priced parsing for Dense.
 
-use super::Match;
+use super::{Match, extend};
 use crate::{Dictionary, dict::DenseSeed};
 use std::ops::Range;
 
@@ -52,25 +52,6 @@ struct Candidate {
 
 fn word(data: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(data[at..at + 4].try_into().unwrap())
-}
-
-fn extend(data: &[u8], mut at: usize, mut prev: usize) -> usize {
-    let start = at;
-    while at + 8 <= data.len() {
-        let a = u64::from_le_bytes(data[at..at + 8].try_into().unwrap());
-        let b = u64::from_le_bytes(data[prev..prev + 8].try_into().unwrap());
-        let diff = a ^ b;
-        if diff != 0 {
-            return at - start + diff.trailing_zeros() as usize / 8;
-        }
-        at += 8;
-        prev += 8;
-    }
-    while at < data.len() && data[at] == data[prev] {
-        at += 1;
-        prev += 1;
-    }
-    at - start
 }
 
 impl Parser {

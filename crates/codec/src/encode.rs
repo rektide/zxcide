@@ -9,6 +9,8 @@ const MIN_SEED_DICTIONARY: usize = 16 * 1024;
 const MAX_SEEDED_BLOCK_LOG: u8 = 14;
 const MAX_SEEDED_DENSE_BLOCK_LOG: u8 = 16;
 const FIRST_SEEDED_INDEX: u64 = 16;
+const MIN_MATCH: usize = 5;
+const INLINE_MATCH_MAX: usize = 19;
 
 #[cfg(test)]
 mod tests;
@@ -30,6 +32,10 @@ pub struct BlockEncoder {
     history_dict: Option<u64>,
     payload: Vec<u8>,
     dense: Vec<u8>,
+    split_matches: Vec<Match>,
+    split_order: Vec<(usize, usize)>,
+    split_selected: Vec<bool>,
+    split_payload: Vec<u8>,
 }
 
 /// One encoded block, borrowing the source/scratch or owning its payload.
@@ -90,6 +96,25 @@ fn prepare_seed(data: &[u8], dict: &Dictionary, table: &mut Vec<u32>) {
     seed_prefix(data, interior..prefix, table);
 }
 
+pub(super) fn extend(data: &[u8], mut at: usize, mut prev: usize) -> usize {
+    let start = at;
+    while at + 8 <= data.len() {
+        let a = u64::from_le_bytes(data[at..at + 8].try_into().unwrap());
+        let b = u64::from_le_bytes(data[prev..prev + 8].try_into().unwrap());
+        let diff = a ^ b;
+        if diff != 0 {
+            return at - start + diff.trailing_zeros() as usize / 8;
+        }
+        at += 8;
+        prev += 8;
+    }
+    while at < data.len() && data[at] == data[prev] {
+        at += 1;
+        prev += 1;
+    }
+    at - start
+}
+
 fn parse(data: &[u8], prefix: usize, seed: Option<&Dictionary>, table: &mut Vec<u32>, matches: &mut Vec<Match>) {
     zone!("match finder");
     if let Some(dict) = seed {
@@ -107,13 +132,7 @@ fn parse(data: &[u8], prefix: usize, seed: Option<&Dictionary>, table: &mut Vec<
             i += 1;
             continue;
         }
-        let mut len = 5;
-        while i + len + 8 <= data.len() && data[p + len..p + len + 8] == data[i + len..i + len + 8] {
-            len += 8;
-        }
-        while i + len < data.len() && data[p + len] == data[i + len] {
-            len += 1;
-        }
+        let len = 5 + extend(data, i + 5, p + 5);
         matches.push(Match {
             at: i - prefix,
             len,
@@ -129,6 +148,133 @@ fn varint(out: &mut Vec<u8>, n: usize) {
         out.extend([(n as u8 & 63) | 128, (n >> 6) as u8])
     } else {
         out.extend([(n as u8 & 31) | 192, (n >> 5) as u8, (n >> 13) as u8])
+    }
+}
+
+fn varint_len(n: usize) -> usize {
+    if n < 128 {
+        1
+    } else if n < 16384 {
+        2
+    } else {
+        3
+    }
+}
+
+fn split_plan(m: Match) -> Option<(usize, usize)> {
+    if m.len <= INLINE_MATCH_MAX {
+        return None;
+    }
+    let dist = usize::from(m.off) + 1;
+    if dist < MIN_MATCH {
+        return None;
+    }
+    let cap = dist.min(INLINE_MATCH_MAX);
+    let pieces = m.len.div_ceil(cap);
+    if pieces * MIN_MATCH > m.len {
+        return None;
+    }
+    Some((cap, pieces))
+}
+
+fn push_split_match(out: &mut Vec<Match>, m: Match, cap: usize, pieces: usize) {
+    let mut at = m.at;
+    let mut rem = m.len;
+    for left in (1..=pieces).rev() {
+        let len = cap.min(rem - MIN_MATCH * (left - 1));
+        out.push(Match { at, len, off: m.off });
+        at += len;
+        rem -= len;
+    }
+    debug_assert_eq!(rem, 0);
+}
+
+fn serialize_sequences(
+    plain: &[u8],
+    matches: &[Match],
+    opt: EncodeOptions<'_>,
+    lit_count: usize,
+    narrow: bool,
+    out: &mut Vec<u8>,
+    dense: &mut Vec<u8>,
+) {
+    let packed = matches!(opt.mode, Mode::Packed);
+    let mask = if packed { 255 } else { 15 };
+    out.clear();
+    out.extend((matches.len() as u32).to_le_bytes());
+    out.extend((lit_count as u32).to_le_bytes());
+    out.extend([0, 0, 0, narrow as u8]);
+    let mut last = 0;
+    for m in matches {
+        out.extend_from_slice(&plain[last..m.at]);
+        last = m.at + m.len;
+    }
+    out.extend_from_slice(&plain[last..]);
+    crate::probe!({ add("copy:candidate literals", lit_count) });
+    let mut end_lit = out.len();
+    last = 0;
+    for m in matches {
+        let ll = (m.at - last).min(mask) as u8;
+        let ml = (m.len - 5).min(mask) as u8;
+        if packed {
+            out.extend(m.off.to_le_bytes());
+            out.extend([ml, ll]);
+        } else {
+            out.push(ll << 4 | ml);
+        }
+        last = m.at + m.len;
+    }
+    if !packed {
+        for m in matches {
+            if narrow {
+                out.push(m.off as u8);
+            } else {
+                out.extend(m.off.to_le_bytes());
+            }
+        }
+    }
+    last = 0;
+    for m in matches {
+        if m.at - last >= mask {
+            varint(out, m.at - last - mask);
+        }
+        if m.len - 5 >= mask {
+            varint(out, m.len - 5 - mask);
+        }
+        last = m.at + m.len;
+    }
+    if matches!(opt.mode, Mode::Dense) {
+        let ns = matches.len();
+        let (le, lit) = crate::entropy::best(&out[12..end_lit], true, opt.dictionary);
+        let (te, tok) = crate::entropy::best(&out[end_lit..end_lit + ns], false, None);
+        if le != 0 || te != 0 {
+            dense.clear();
+            dense.extend_from_slice(&out[..12]);
+            dense[8] = le;
+            dense[9] = te;
+            if le != 0 {
+                dense.extend((lit.len() as u32).to_le_bytes());
+            }
+            if te != 0 {
+                dense.extend((tok.len() as u32).to_le_bytes());
+            }
+            dense.extend_from_slice(&lit);
+            let new_end = dense.len();
+            dense.extend_from_slice(&tok);
+            dense.extend_from_slice(&out[end_lit + ns..]);
+            crate::probe!({
+                add(
+                    "copy:dense assembly",
+                    12 + lit.len() + tok.len() + out.len() - end_lit - ns,
+                );
+            });
+            end_lit = new_end;
+            std::mem::swap(dense, out);
+        }
+    }
+    if out.len() < end_lit + 32 {
+        crate::probe!({ add("zero:slack", end_lit + 32 - out.len()) });
+        out.resize(end_lit + 32, 0);
     }
 }
 
@@ -173,6 +319,7 @@ impl BlockEncoder {
             mode,
             dictionary: dict,
             block_log,
+            favor_decode_speed,
             ..
         } = opt;
         let (input, prefix) = if let Some(d) = dict {
@@ -217,90 +364,93 @@ impl BlockEncoder {
         zone!("pack sequences");
         let packed = matches!(mode, Mode::Packed);
         let narrow = !packed && self.matches.iter().all(|m| m.off <= 255);
-        let mask = if packed { 255 } else { 15 };
         let lit_count = plain.len() - self.matches.iter().map(|m| m.len).sum::<usize>();
-        let out = &mut self.payload;
-        out.clear();
-        out.extend((self.matches.len() as u32).to_le_bytes());
-        out.extend((lit_count as u32).to_le_bytes());
-        out.extend([0, 0, 0, narrow as u8]);
-        let mut last = 0;
-        for m in &self.matches {
-            out.extend_from_slice(&plain[last..m.at]);
-            last = m.at + m.len;
+        serialize_sequences(
+            plain,
+            &self.matches,
+            opt,
+            lit_count,
+            narrow,
+            &mut self.payload,
+            &mut self.dense,
+        );
+        if self.payload.len() >= plain.len() {
+            return (0, plain);
         }
-        out.extend_from_slice(&plain[last..]);
-        crate::probe!({ add("copy:candidate literals", lit_count) });
-        let mut end_lit = out.len();
-        last = 0;
-        for m in &self.matches {
-            let ll = (m.at - last).min(mask) as u8;
-            let ml = (m.len - 5).min(mask) as u8;
-            if packed {
-                out.extend(m.off.to_le_bytes());
-                out.extend([ml, ll]);
-            } else {
-                out.push(ll << 4 | ml);
+        if !packed && let Some(pct) = favor_decode_speed.filter(|pct| (1..=100).contains(pct)) {
+            self.try_split_spl(plain, opt, lit_count, narrow, pct);
+        }
+        (if packed { 2 } else { 1 }, &self.payload)
+    }
+
+    fn try_split_spl(&mut self, plain: &[u8], opt: EncodeOptions<'_>, lit_count: usize, narrow: bool, pct: u8) {
+        let orig_size = self.payload.len();
+        let max_len = ((orig_size as u64 * (100 + u64::from(pct))) / 100).min((plain.len() - 1) as u64) as usize;
+        let budget = max_len.saturating_sub(orig_size);
+        if budget == 0 {
+            return;
+        }
+        let off_width = if narrow { 1 } else { 2 };
+        self.split_order.clear();
+        let mut total_cost = 0usize;
+        for (idx, &m) in self.matches.iter().enumerate() {
+            if let Some((_, pieces)) = split_plan(m) {
+                let extra_pieces = pieces - 1;
+                let cost = (extra_pieces * (1 + off_width)).saturating_sub(varint_len(m.len - 20));
+                total_cost = total_cost.saturating_add(cost);
+                self.split_order.push((cost, idx));
             }
-            last = m.at + m.len;
         }
-        if !packed {
-            for m in &self.matches {
-                if narrow {
-                    out.push(m.off as u8);
+        if self.split_order.is_empty() {
+            return;
+        }
+        self.split_matches.clear();
+        if total_cost <= budget {
+            for &m in &self.matches {
+                if let Some((cap, pieces)) = split_plan(m) {
+                    push_split_match(&mut self.split_matches, m, cap, pieces);
                 } else {
-                    out.extend(m.off.to_le_bytes());
+                    self.split_matches.push(m);
                 }
             }
-        }
-        last = 0;
-        for m in &self.matches {
-            if m.at - last >= mask {
-                varint(out, m.at - last - mask);
-            }
-            if m.len - 5 >= mask {
-                varint(out, m.len - 5 - mask);
-            }
-            last = m.at + m.len;
-        }
-        if matches!(mode, Mode::Dense) {
-            let ns = self.matches.len();
-            let (le, lit) = crate::entropy::best(&out[12..end_lit], true, dict);
-            let (te, tok) = crate::entropy::best(&out[end_lit..end_lit + ns], false, None);
-            if le != 0 || te != 0 {
-                let dense = &mut self.dense;
-                dense.clear();
-                dense.extend_from_slice(&out[..12]);
-                dense[8] = le;
-                dense[9] = te;
-                if le != 0 {
-                    dense.extend((lit.len() as u32).to_le_bytes());
-                }
-                if te != 0 {
-                    dense.extend((tok.len() as u32).to_le_bytes());
-                }
-                dense.extend_from_slice(&lit);
-                let new_end = dense.len();
-                dense.extend_from_slice(&tok);
-                dense.extend_from_slice(&out[end_lit + ns..]);
-                crate::probe!({
-                    add(
-                        "copy:dense assembly",
-                        12 + lit.len() + tok.len() + out.len() - end_lit - ns,
-                    );
-                });
-                end_lit = new_end;
-                std::mem::swap(dense, out);
-            }
-        }
-        if out.len() < end_lit + 32 {
-            crate::probe!({ add("zero:slack", end_lit + 32 - out.len()) });
-            out.resize(end_lit + 32, 0);
-        }
-        if out.len() >= plain.len() {
-            (0, plain)
         } else {
-            (if packed { 2 } else { 1 }, out)
+            self.split_order.sort_unstable();
+            self.split_selected.clear();
+            self.split_selected.resize(self.matches.len(), false);
+            let mut spent = 0usize;
+            let mut any = false;
+            for &(cost, idx) in &self.split_order {
+                if spent + cost > budget {
+                    break;
+                }
+                spent += cost;
+                self.split_selected[idx] = true;
+                any = true;
+            }
+            if !any {
+                return;
+            }
+            for (idx, &m) in self.matches.iter().enumerate() {
+                if self.split_selected[idx]
+                    && let Some((cap, pieces)) = split_plan(m)
+                {
+                    push_split_match(&mut self.split_matches, m, cap, pieces);
+                } else {
+                    self.split_matches.push(m);
+                }
+            }
+        }
+        serialize_sequences(
+            plain,
+            &self.split_matches,
+            opt,
+            lit_count,
+            narrow,
+            &mut self.split_payload,
+            &mut self.dense,
+        );
+        if self.split_payload.len() <= max_len {
+            std::mem::swap(&mut self.payload, &mut self.split_payload);
         }
     }
 }

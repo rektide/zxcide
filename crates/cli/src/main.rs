@@ -108,6 +108,17 @@ enum Command {
         /// Use a pre-trained .zxd dictionary.
         #[arg(short = 'D', long)]
         dictionary: Option<PathBuf>,
+        /// Split long SPL matches into <=19-byte inline chains for faster
+        /// decoding, permitting up to PERCENT (1..=100, default 25) block growth.
+        #[arg(
+            long,
+            value_name = "PERCENT",
+            num_args = 0..=1,
+            default_missing_value = "25",
+            require_equals = true,
+            value_parser = clap::value_parser!(u8).range(1..=100)
+        )]
+        favor_decode_speed: Option<u8>,
     },
     /// Decompress and verify all frames.
     Decode {
@@ -259,6 +270,7 @@ fn run(cli: Cli) -> io::Result<()> {
             no_checksum,
             seekable,
             dictionary,
+            favor_decode_speed,
         } => {
             let dictionary = dictionary.as_deref().map(dict).transpose()?;
             let opts = EncodeOptions {
@@ -271,6 +283,7 @@ fn run(cli: Cli) -> io::Result<()> {
                 checksum: !no_checksum,
                 seekable,
                 dictionary: dictionary.as_ref(),
+                favor_decode_speed,
             };
             output(&files.output, |w| {
                 zxcide_parallel::encode(input(&files.input)?, w, opts, execution.config())

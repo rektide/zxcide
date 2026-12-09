@@ -654,3 +654,295 @@ fn dense_record_like_data_roundtrips_with_and_without_dictionary() {
     assert_eq!(dict_archive[32], 3, "expected dictionary Huffman literals");
     dense_roundtrip(&sample, Some(&dict_text), 19);
 }
+
+#[test]
+fn shared_extend_matches_bytewise_comparison() {
+    let mut data = Vec::with_capacity(96);
+    for i in 0..96u8 {
+        data.push(i.wrapping_mul(29).wrapping_add(7));
+    }
+    for prefix_len in 0..=25usize {
+        for dist in [1usize, 3, 5, 8, 16, 24] {
+            let mut buf = data[..dist + prefix_len + 12].to_vec();
+            for k in 0..prefix_len {
+                buf[dist + k] = buf[k];
+            }
+            // Force a mismatch right after `prefix_len` (when within bounds).
+            buf[dist + prefix_len] = buf[prefix_len].wrapping_add(1);
+            let got = extend(&buf, dist, 0);
+            let expected = buf[dist..].iter().zip(buf.iter()).take_while(|(a, b)| a == b).count();
+            assert_eq!(got, expected, "prefix_len={prefix_len} dist={dist}");
+        }
+    }
+    // End-of-slice match (no differing byte before EOF).
+    let repeat = b"abcdef0123456789".repeat(3);
+    assert_eq!(extend(&repeat, 16, 0), repeat.len() - 16);
+    assert_eq!(extend(&repeat, repeat.len() - 3, repeat.len() - 19), 3);
+}
+
+fn count_extended_match_tokens(payload: &[u8]) -> (usize, usize) {
+    let n = u32::from_le_bytes(payload[0..4].try_into().unwrap()) as usize;
+    let nl = u32::from_le_bytes(payload[4..8].try_into().unwrap()) as usize;
+    let le = payload[8];
+    let te = payload[9];
+    let mut pos = 12;
+    let lit_size = if le == 0 {
+        nl
+    } else {
+        let s = u32::from_le_bytes(payload[pos..pos + 4].try_into().unwrap()) as usize;
+        pos += 4;
+        s
+    };
+    let seq_size = if te == 0 {
+        n
+    } else {
+        let s = u32::from_le_bytes(payload[pos..pos + 4].try_into().unwrap()) as usize;
+        pos += 4;
+        s
+    };
+    pos += lit_size;
+    let seq_data = &payload[pos..pos + seq_size];
+    let tokens = match te {
+        0 => seq_data.to_vec(),
+        2 => {
+            let tree = crate::entropy::Tree::new(&seq_data[..128]).unwrap();
+            let mut out = Vec::new();
+            let mut merge = Vec::new();
+            tree.decode_into(&seq_data[128..], n, &mut out, &mut merge)
+                .unwrap()
+                .to_vec()
+        }
+        other => panic!("unexpected token encoding {other}"),
+    };
+    let extended = tokens.iter().filter(|&&t| (t & 15) == 15).count();
+    (n, extended)
+}
+
+#[test]
+fn split_plan_boundary_lengths_and_overlaps() {
+    // Non-overlapping distances: boundary lengths around 19/20/38/39 and long matches.
+    assert!(
+        split_plan(Match {
+            at: 64,
+            len: 19,
+            off: 63
+        })
+        .is_none()
+    );
+    for len in [20usize, 21, 22, 23, 24, 25, 38, 39, 100, 500] {
+        let m = Match { at: 64, len, off: 63 };
+        let (cap, pieces) = split_plan(m).expect("expected split plan");
+        assert_eq!(cap, 19);
+        let mut out = Vec::new();
+        push_split_match(&mut out, m, cap, pieces);
+        assert_eq!(out.len(), pieces);
+        let mut cursor = m.at;
+        for piece in &out {
+            assert_eq!(piece.at, cursor);
+            assert_eq!(piece.off, m.off);
+            assert!((5..=19).contains(&piece.len), "len={len} piece={}", piece.len);
+            cursor += piece.len;
+        }
+        assert_eq!(cursor, m.at + m.len);
+    }
+
+    // Overlapping dist 1..=4 must never be split (cannot hit Spl16::batch).
+    for dist in 1usize..=4 {
+        for len in [20usize, 24, 38, 100] {
+            let m = Match {
+                at: 64,
+                len,
+                off: (dist - 1) as u16,
+            };
+            assert!(split_plan(m).is_none(), "dist={dist} len={len}");
+        }
+    }
+
+    // Overlapping dist 5..=18: every emitted piece satisfies 5 <= piece.len <= dist,
+    // and unrepresentable cases (dist=5, len%5 != 0) are safely left unsplit.
+    for dist in 5usize..=18 {
+        for len in 20usize..=100 {
+            let m = Match {
+                at: 64,
+                len,
+                off: (dist - 1) as u16,
+            };
+            if let Some((cap, pieces)) = split_plan(m) {
+                assert_eq!(cap, dist);
+                let mut out = Vec::new();
+                push_split_match(&mut out, m, cap, pieces);
+                assert_eq!(out.len(), pieces);
+                let mut cursor = m.at;
+                for piece in &out {
+                    assert_eq!(piece.at, cursor);
+                    assert_eq!(piece.off, m.off);
+                    assert!(
+                        (5..=dist).contains(&piece.len),
+                        "dist={dist} len={len} piece={}",
+                        piece.len
+                    );
+                    cursor += piece.len;
+                }
+                assert_eq!(cursor, m.at + m.len);
+            } else {
+                assert_eq!(dist, 5, "only dist=5 has unrepresentable lengths >= 20");
+                assert_ne!(len % 5, 0);
+            }
+        }
+    }
+
+    // End-to-end encode/decode for repeating patterns with periods 1..=25.
+    for period in 1usize..=25 {
+        let unit: Vec<u8> = (0..period).map(|i| b'A' + (i as u8 % 26)).collect();
+        let mut plain = b"HEADER_PREFIX_0123456789:".to_vec();
+        while plain.len() < 2048 {
+            plain.extend_from_slice(&unit);
+        }
+        for mode in [Mode::Split, Mode::Dense] {
+            let mut archive = Vec::new();
+            crate::encode(
+                &plain[..],
+                &mut archive,
+                EncodeOptions {
+                    block_log: 12,
+                    mode,
+                    favor_decode_speed: Some(100),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let mut decoded = Vec::new();
+            crate::decode(&archive[..], &mut decoded, Default::default()).unwrap();
+            assert_eq!(decoded, plain, "period={period} mode={mode:?}");
+        }
+    }
+}
+
+#[test]
+fn favor_decode_speed_enforces_budget_and_reduces_extended_matches() {
+    // Build compressible data rich in long non-overlapping matches (dist >= 64, len 24..=96).
+    let mut plain = Vec::new();
+    let templates = [
+        b"\"service\":\"payments-gateway\",\"region\":\"us-east-1\",\"status\":\"healthy\",\"latency_ms\":012\n"
+            .as_slice(),
+        b"\"service\":\"identity-broker\",\"region\":\"eu-west-1\",\"status\":\"healthy\",\"latency_ms\":034\n"
+            .as_slice(),
+        b"\"service\":\"catalog-indexer\",\"region\":\"ap-south-1\",\"status\":\"warning\",\"latency_ms\":178\n"
+            .as_slice(),
+        b"\"service\":\"checkout-worker\",\"region\":\"us-west-2\",\"status\":\"healthy\",\"latency_ms\":009\n"
+            .as_slice(),
+    ];
+    for i in 0..400usize {
+        plain.extend_from_slice(format!("{i:04}:").as_bytes());
+        plain.extend_from_slice(templates[i % templates.len()]);
+    }
+
+    // Also test a tighter, near-incompressible block with a single long match
+    // where budget is small and plain.len() - 1 cap matters.
+    let mut tight = Vec::with_capacity(2048);
+    let mut seed = 0xfeed_face_cafe_beefu64;
+    for _ in 0..1900 {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        tight.push(seed as u8);
+    }
+    let slice = tight[100..220].to_vec();
+    tight.extend_from_slice(&slice);
+
+    let mut enc = BlockEncoder::default();
+    for mode in [Mode::Split, Mode::Dense] {
+        for sample in [&plain[..], &tight[..]] {
+            let base_opt = EncodeOptions {
+                block_log: 16,
+                mode,
+                favor_decode_speed: None,
+                ..Default::default()
+            };
+            let base = enc.encode(sample, base_opt, 0);
+            assert_eq!(base.kind, 1, "expected compressed SPL block for mode={mode:?}");
+            let orig_len = base.payload.len();
+            let (_, base_ext) = count_extended_match_tokens(base.payload);
+            assert!(base_ext > 0, "expected extended matches in baseline for mode={mode:?}");
+
+            for pct in [1u8, 25, 100] {
+                let opt = EncodeOptions {
+                    favor_decode_speed: Some(pct),
+                    ..base_opt
+                };
+                let split = enc.encode(sample, opt, 0);
+                assert_eq!(split.kind, 1, "must never fall back to RAW when baseline compressed");
+                let max_len =
+                    ((orig_len as u64 * (100 + u64::from(pct))) / 100).min((sample.len() - 1) as u64) as usize;
+                assert!(
+                    split.payload.len() <= max_len,
+                    "mode={mode:?} pct={pct} got {} > max {max_len} (orig={orig_len}, plain={})",
+                    split.payload.len(),
+                    sample.len()
+                );
+                assert!(split.payload.len() < sample.len());
+
+                if sample.len() == plain.len() && pct >= 25 {
+                    let (_, split_ext) = count_extended_match_tokens(split.payload);
+                    assert!(
+                        split_ext < base_ext,
+                        "expected fewer extended matches for mode={mode:?} pct={pct}: split={split_ext} base={base_ext}"
+                    );
+                }
+
+                // Full frame roundtrip.
+                let mut archive = Vec::new();
+                crate::encode(sample, &mut archive, opt).unwrap();
+                let mut decoded = Vec::new();
+                crate::decode(&archive[..], &mut decoded, Default::default()).unwrap();
+                assert_eq!(decoded, sample, "mode={mode:?} pct={pct}");
+            }
+        }
+    }
+
+    // Mode::Packed ignores favor_decode_speed and stays byte-identical.
+    let mut packed_base = Vec::new();
+    let mut packed_favor = Vec::new();
+    crate::encode(
+        &plain[..],
+        &mut packed_base,
+        EncodeOptions {
+            block_log: 16,
+            mode: Mode::Packed,
+            favor_decode_speed: None,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    crate::encode(
+        &plain[..],
+        &mut packed_favor,
+        EncodeOptions {
+            block_log: 16,
+            mode: Mode::Packed,
+            favor_decode_speed: Some(100),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(packed_base, packed_favor);
+}
+
+#[test]
+fn favor_decode_speed_rejects_out_of_range_values() {
+    for bad_pct in [0u8, 101, 255] {
+        let opt = EncodeOptions {
+            favor_decode_speed: Some(bad_pct),
+            ..Default::default()
+        };
+        let mut out = Vec::new();
+        let err = crate::encode(&b"hello"[..], &mut out, opt).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+
+        let mut sizes = Vec::new();
+        let err = crate::stream::EncodeFrame::start(&mut out, opt, &mut sizes)
+            .err()
+            .expect("expected error");
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+    }
+}

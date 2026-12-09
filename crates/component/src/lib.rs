@@ -28,6 +28,7 @@ impl Guest for Codec {
             checksum: options.checksum,
             seekable: options.seekable,
             dictionary: None,
+            favor_decode_speed: None,
         };
         let mut archive = Vec::new();
         zxcide::encode(&plain[..], &mut archive, options).map_err(|e| e.to_string())?;

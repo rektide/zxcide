@@ -171,6 +171,7 @@ fn no_dictionary_followup_frame_cannot_use_prior_dictionary() {
             checksum: true,
             seekable: true,
             dictionary: Some(&dicts[1]),
+            favor_decode_speed: None,
         },
     )
     .unwrap();

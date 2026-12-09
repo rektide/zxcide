@@ -20,6 +20,7 @@ fn make_frame(plain: &[u8], checksum: bool, dictionary: Option<&Dictionary>) -> 
             checksum,
             seekable: true,
             dictionary,
+            favor_decode_speed: None,
         },
     )
     .unwrap();
@@ -401,6 +402,7 @@ fn copy_range_isolates_no_dictionary_frame_from_prior_dictionary() {
             checksum: true,
             seekable: true,
             dictionary: Some(&dicts[1]),
+            favor_decode_speed: None,
         },
     )
     .unwrap();
@@ -457,5 +459,38 @@ fn copy_range_isolates_no_dictionary_frame_from_prior_dictionary() {
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
         assert_eq!(err.to_string(), expected_err);
         assert!(out2.is_empty());
+    }
+}
+
+#[test]
+fn favor_decode_speed_seekable_archive_extracts_exact_ranges() {
+    let mut plain = Vec::new();
+    for i in 0..300usize {
+        plain.extend_from_slice(
+            format!("record-{i:04}: alpha-beta-gamma-delta-epsilon-zeta-eta-theta-iota-kappa\n").as_bytes(),
+        );
+    }
+    for mode in [Mode::Split, Mode::Dense] {
+        let mut bytes = Vec::new();
+        encode(
+            &plain[..],
+            &mut bytes,
+            EncodeOptions {
+                block_log: 12,
+                mode,
+                checksum: true,
+                seekable: true,
+                dictionary: None,
+                favor_decode_speed: Some(25),
+            },
+        )
+        .unwrap();
+        let archive = Archive::open(bytes).unwrap();
+        assert_eq!(archive.len(), plain.len() as u64);
+        for range in [0..100u64, 4050..4200, 8100..plain.len() as u64] {
+            let mut excerpt = Vec::new();
+            archive.copy_range(range.clone(), &[], &mut excerpt).unwrap();
+            assert_eq!(excerpt, plain[range.start as usize..range.end as usize], "{mode:?}");
+        }
     }
 }

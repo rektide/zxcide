@@ -67,6 +67,7 @@ fn byte_identical_to_serial_for_all_frame_settings() {
                         checksum,
                         seekable,
                         dictionary,
+                        favor_decode_speed: None,
                     };
                     let expected = serial(&plain, options);
                     for &backend in Backend::available() {
@@ -475,6 +476,7 @@ fn warm_pool_isolates_no_dictionary_frame_from_prior_dictionary() {
             checksum: true,
             seekable: true,
             dictionary: Some(&dicts[1]),
+            favor_decode_speed: None,
         },
     );
     let text_huf_valid = patch_frame_header(&fixtures("dict_seekable_l7.zxc"), Some(12), false);
@@ -496,6 +498,7 @@ fn warm_pool_isolates_no_dictionary_frame_from_prior_dictionary() {
             checksum: true,
             seekable: true,
             dictionary: Some(&dicts[0]),
+            favor_decode_speed: None,
         },
     );
     let http_valid = serial(
@@ -506,6 +509,7 @@ fn warm_pool_isolates_no_dictionary_frame_from_prior_dictionary() {
             checksum: true,
             seekable: true,
             dictionary: Some(&dicts[0]),
+            favor_decode_speed: None,
         },
     );
     assert_eq!(http_valid[16], 1);
@@ -549,6 +553,54 @@ fn warm_pool_isolates_no_dictionary_frame_from_prior_dictionary() {
                 assert_eq!(err.to_string(), expected_err, "{backend:?}");
                 assert_eq!(output, *prefix_plain, "{backend:?} workers={workers} slots={slots}");
             }
+        }
+    }
+}
+
+#[test]
+fn favor_decode_speed_is_byte_identical_in_parallel_and_validates_range() {
+    let plain = source();
+    let dicts = dictionaries();
+    for mode in [Mode::Split, Mode::Dense] {
+        for dictionary in [None, Some(&dicts[1])] {
+            let options = EncodeOptions {
+                block_log: 12,
+                mode,
+                checksum: true,
+                seekable: true,
+                dictionary,
+                favor_decode_speed: Some(25),
+            };
+            let expected = serial(&plain, options);
+            for &backend in Backend::available() {
+                let mut archive = Vec::new();
+                encode(&plain[..], &mut archive, options, config(backend, 3, 5)).unwrap();
+                assert_eq!(archive, expected, "{backend:?} {options:?}");
+                let mut decoded = Vec::new();
+                decode(
+                    &archive[..],
+                    &mut decoded,
+                    DecodeOptions {
+                        dictionaries: &dicts,
+                        max_output: Some(plain.len() as u64),
+                    },
+                    config(backend, 4, 4),
+                )
+                .unwrap();
+                assert_eq!(decoded, plain, "{backend:?} {options:?}");
+            }
+        }
+    }
+
+    for bad_pct in [0u8, 101] {
+        let opt = EncodeOptions {
+            favor_decode_speed: Some(bad_pct),
+            ..Default::default()
+        };
+        for workers in [1, 3] {
+            let mut out = Vec::new();
+            let err = encode(&plain[..], &mut out, opt, config(Backend::Crossbeam, workers, 4)).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
         }
     }
 }
