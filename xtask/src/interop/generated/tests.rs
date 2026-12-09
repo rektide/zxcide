@@ -5,11 +5,11 @@ use std::{collections::BTreeSet, path::PathBuf};
 
 #[test]
 fn known_recipe_and_plaintext() {
-    assert_eq!(GENERATOR_REV, 1);
+    assert_eq!(GENERATOR_REV, 2);
     let case = generate(42, 10);
     assert_eq!(case.family, "concatenation");
     assert!(case.indexed);
-    assert_eq!(case.dictionary, None);
+    assert!(case.dictionaries().is_empty());
     assert_eq!(
         case.frames,
         [
@@ -19,6 +19,7 @@ fn known_recipe_and_plaintext() {
                 level: 5,
                 block_log: 12,
                 checksum: false,
+                dictionary: None,
             },
             Frame {
                 len: 0,
@@ -26,6 +27,7 @@ fn known_recipe_and_plaintext() {
                 level: 7,
                 block_log: 13,
                 checksum: true,
+                dictionary: None,
             },
             Frame {
                 len: 16457,
@@ -33,18 +35,68 @@ fn known_recipe_and_plaintext() {
                 level: 1,
                 block_log: 14,
                 checksum: true,
+                dictionary: None,
             },
         ]
     );
     assert_eq!(
         case.ranges,
-        [(4079, 36), (4116, 36), (16173, 80), (20500, 36), (20590, 0)]
+        [(3489, 97), (4079, 36), (4116, 36), (20500, 36), (20590, 0)]
     );
     // FNV-1a of the full plaintext locks byte order and generated content.
-    let hash = case.plain.iter().fold(0xcbf2_9ce4_8422_2325u64, |hash, &byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
-    });
-    assert_eq!(hash, 0x86e4_9905_5ed1_c4c1);
+    let fnv1a = |bytes: &[u8]| {
+        bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |hash, &byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+        })
+    };
+    assert_eq!(fnv1a(&case.plain), 0x33ef_4a7f_3f2b_6227);
+
+    let mixed = generate(42, 12);
+    assert_eq!(mixed.family, "mixed dictionary concatenation");
+    assert!(mixed.indexed);
+    assert_eq!(mixed.dictionaries(), [HTTP_DICT]);
+    assert_eq!(
+        mixed.frames,
+        [
+            Frame {
+                len: 7893,
+                mode: "split",
+                level: 1,
+                block_log: 12,
+                checksum: true,
+                dictionary: Some(HTTP_DICT),
+            },
+            Frame {
+                len: 4133,
+                mode: "packed",
+                level: 3,
+                block_log: 12,
+                checksum: false,
+                dictionary: None,
+            },
+            Frame {
+                len: 5260,
+                mode: "dense",
+                level: 5,
+                block_log: 12,
+                checksum: true,
+                dictionary: Some(HTTP_DICT),
+            },
+        ]
+    );
+    assert_eq!(
+        mixed.ranges,
+        [
+            (4079, 36),
+            (7876, 36),
+            (11972, 36),
+            (12009, 36),
+            (15967, 81),
+            (16105, 36),
+            (17286, 0),
+        ]
+    );
+    assert_eq!(fnv1a(&mixed.plain), 0xea93_d21a_ad58_4804);
 }
 
 #[test]
@@ -84,8 +136,28 @@ fn default_schedule_covers_structures_and_stays_bounded() {
                 .any(|&(start, length)| start < boundary && boundary < start + length)
         );
     }
-    assert_eq!(cases[11].dictionary, Some(HTTP_DICT));
+    assert_eq!(cases[11].dictionaries(), [HTTP_DICT]);
+    assert_eq!(cases[11].frames[0].dictionary, Some(HTTP_DICT));
     assert!(cases[11].plain.starts_with(b"GET /api/v1/users/"));
+    let mixed_dict = &cases[12];
+    assert_eq!(mixed_dict.family, "mixed dictionary concatenation");
+    assert!(mixed_dict.indexed);
+    assert_eq!(mixed_dict.dictionaries(), [HTTP_DICT]);
+    assert_eq!(
+        mixed_dict.frames.iter().map(|f| f.dictionary).collect::<Vec<_>>(),
+        [Some(HTTP_DICT), None, Some(HTTP_DICT)]
+    );
+    assert!(mixed_dict.frames.iter().all(|f| f.block_log == 12));
+    let first_edge = mixed_dict.frames[0].len;
+    let second_edge = first_edge + mixed_dict.frames[1].len;
+    for boundary in [first_edge, second_edge] {
+        assert!(
+            mixed_dict
+                .ranges
+                .iter()
+                .any(|&(start, length)| start < boundary && boundary < start + length)
+        );
+    }
     let frames = || cases.iter().flat_map(|case| &case.frames);
     assert_eq!(
         frames().map(|frame| frame.mode).collect::<BTreeSet<_>>(),

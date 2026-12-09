@@ -352,3 +352,110 @@ fn positioned_files_never_change_the_cursor_and_can_be_shared() {
     });
     assert_eq!(file.stream_position().unwrap(), 7);
 }
+
+fn patch_frame_header(frame: &[u8], block_log: Option<u8>, clear_dictionary: bool) -> Vec<u8> {
+    let mut out = frame.to_vec();
+    if let Some(log) = block_log {
+        out[5] = log;
+    }
+    if clear_dictionary {
+        out[6] &= !64;
+        out[7..11].fill(0);
+    }
+    const GOLD: u64 = 0x9e37_79b9_7f4a_7c15;
+    const C: u64 = 0xd2d8_4a61_d2d8_4a61;
+    let a = u64::from_le_bytes(out[..8].try_into().unwrap());
+    let b = u64::from_le_bytes(out[8..16].try_into().unwrap()) & 0xffff_ffff_ffff;
+    let sum = ((a ^ C)
+        .wrapping_mul(C)
+        .wrapping_add(b)
+        .wrapping_add(GOLD)
+        .wrapping_mul(GOLD)
+        >> 48) as u16;
+    out[14..16].copy_from_slice(&sum.to_le_bytes());
+    out
+}
+
+#[test]
+fn copy_range_isolates_no_dictionary_frame_from_prior_dictionary() {
+    let dict_text = Dictionary::from_bytes(&fixture("dict_text.zxd")).unwrap();
+    let dict_http = Dictionary::from_bytes(&fixture("dict_http.zxd")).unwrap();
+    let dicts = [dict_text, dict_http];
+
+    // Case (a): Frame 2 is seekable, same block_log, HAS_DICTIONARY = 0, literal encoding 3.
+    let text_plain = fixture("dict_seekable_l7.expected");
+    let text_frame = patch_frame_header(&fixture("dict_seekable_l7.zxc"), Some(12), false);
+    assert_eq!(text_frame[16], 1);
+    assert_eq!(text_frame[32], 3, "expected dictionary Huffman literals");
+    let text_no_dict = patch_frame_header(&text_frame, None, true);
+
+    // Case (b): Frame 2 is seekable, same block_log, HAS_DICTIONARY = 0, match before block start.
+    let http_plain = fixture("dict_http.expected");
+    let mut http_frame = Vec::new();
+    encode(
+        &http_plain[..],
+        &mut http_frame,
+        EncodeOptions {
+            block_log: 12,
+            mode: Mode::Split,
+            checksum: true,
+            seekable: true,
+            dictionary: Some(&dicts[1]),
+        },
+    )
+    .unwrap();
+    assert_eq!(http_frame[16], 1);
+    assert_eq!(http_frame[32], 0, "expected raw literals");
+    let http_no_dict = patch_frame_header(&http_frame, None, true);
+
+    for (frame1, frame2_bad, plain1, dict_id, expected_err) in [
+        (
+            &text_frame,
+            &text_no_dict,
+            &text_plain,
+            dicts[0].id(),
+            "missing dictionary Huffman table",
+        ),
+        (
+            &http_frame,
+            &http_no_dict,
+            &http_plain,
+            dicts[1].id(),
+            "match before start of history",
+        ),
+    ] {
+        // Control: both frames valid with HAS_DICTIONARY = 1.
+        let control_archive = Archive::open([frame1.as_slice(), frame1].concat()).unwrap();
+        let boundary = plain1.len() as u64;
+        let mut control_out = Vec::new();
+        control_archive
+            .copy_range(boundary - 16..boundary + 16, &dicts, &mut control_out)
+            .unwrap();
+        assert_eq!(control_out, [&plain1[plain1.len() - 16..], &plain1[..16]].concat());
+
+        // Frame 2 is structurally seekable so Archive::open succeeds.
+        let archive = Archive::open([frame1.as_slice(), frame2_bad].concat()).unwrap();
+        assert_eq!(archive.frames().len(), 2);
+        assert_eq!(archive.frames()[0].dictionary_id, Some(dict_id));
+        assert_eq!(archive.frames()[1].dictionary_id, None);
+        assert_eq!(archive.frames()[0].block_size, archive.frames()[1].block_size);
+
+        // Spanning range reuses copy_range's BlockDecoder from Frame 1 into Frame 2.
+        let mut output = Vec::new();
+        let err = archive
+            .copy_range(boundary - 16..boundary + 16, &dicts, &mut output)
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(err.to_string(), expected_err);
+        assert_eq!(output, plain1[plain1.len() - 16..]);
+
+        // Starting directly inside Frame 2 also fails without emitting any bytes.
+        let mut out2 = Vec::new();
+        let err = archive
+            .copy_range(boundary..boundary + 16, &dicts, &mut out2)
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(err.to_string(), expected_err);
+        assert!(out2.is_empty());
+    }
+}

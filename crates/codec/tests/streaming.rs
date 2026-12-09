@@ -1,5 +1,5 @@
 use std::io::{self, Read, Write};
-use zxcide::{DecodeOptions, Dictionary, EncodeOptions, Mode, decode, encode};
+use zxcide::{DecodeOptions, Decoder, Dictionary, EncodeOptions, Mode, decode, encode};
 
 struct Drip<'a>(&'a [u8], bool);
 impl Read for Drip<'_> {
@@ -115,4 +115,121 @@ fn density_sections_roundtrip() {
     let mut plain = Vec::new();
     decode(&archive[..], &mut plain, Default::default()).unwrap();
     assert_eq!(plain, SRC);
+}
+
+fn patch_frame_header(frame: &[u8], block_log: Option<u8>, clear_dictionary: bool) -> Vec<u8> {
+    let mut out = frame.to_vec();
+    if let Some(log) = block_log {
+        out[5] = log;
+    }
+    if clear_dictionary {
+        out[6] &= !64;
+        out[7..11].fill(0);
+    }
+    const GOLD: u64 = 0x9e37_79b9_7f4a_7c15;
+    const C: u64 = 0xd2d8_4a61_d2d8_4a61;
+    let a = u64::from_le_bytes(out[..8].try_into().unwrap());
+    let b = u64::from_le_bytes(out[8..16].try_into().unwrap()) & 0xffff_ffff_ffff;
+    let sum = ((a ^ C)
+        .wrapping_mul(C)
+        .wrapping_add(b)
+        .wrapping_add(GOLD)
+        .wrapping_mul(GOLD)
+        >> 48) as u16;
+    out[14..16].copy_from_slice(&sum.to_le_bytes());
+    out
+}
+
+#[test]
+fn no_dictionary_followup_frame_cannot_use_prior_dictionary() {
+    const V: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/conformance/v9/valid/");
+    let load = |p: &str| std::fs::read(format!("{V}{p}")).unwrap();
+    let dict_text = Dictionary::from_bytes(&load("dict_text.zxd")).unwrap();
+    let dict_http = Dictionary::from_bytes(&load("dict_http.zxd")).unwrap();
+    let dicts = [dict_text, dict_http];
+    let opt = DecodeOptions {
+        dictionaries: &dicts,
+        max_output: None,
+    };
+
+    // Case (a): Frame 2 uses literal encoding 3 (shared dictionary Huffman table).
+    let text_plain = load("dict_seekable_l7.expected");
+    let text_frame = patch_frame_header(&load("dict_seekable_l7.zxc"), Some(12), false);
+    assert_eq!(text_frame[16], 1);
+    assert_eq!(text_frame[32], 3, "expected dictionary Huffman literals");
+    let text_no_dict = patch_frame_header(&text_frame, None, true);
+
+    // Case (b): Frame 2 references a match offset before the start of the block (off > pos).
+    let http_plain = load("dict_http.expected");
+    let mut http_frame = Vec::new();
+    encode(
+        &http_plain[..],
+        &mut http_frame,
+        EncodeOptions {
+            block_log: 12,
+            mode: Mode::Split,
+            checksum: true,
+            seekable: true,
+            dictionary: Some(&dicts[1]),
+        },
+    )
+    .unwrap();
+    assert_eq!(http_frame[16], 1);
+    assert_eq!(http_frame[32], 0, "expected raw literals");
+    let http_no_dict = patch_frame_header(&http_frame, None, true);
+
+    for (frame1, frame2_valid, frame2_bad, plain1, expected_err) in [
+        (
+            &text_frame,
+            &text_frame,
+            &text_no_dict,
+            &text_plain,
+            "missing dictionary Huffman table",
+        ),
+        (
+            &http_frame,
+            &http_frame,
+            &http_no_dict,
+            &http_plain,
+            "match before start of history",
+        ),
+    ] {
+        assert_eq!(frame1[5], frame2_bad[5], "same block_log forces buffer reuse");
+
+        // Control: keeping HAS_DICTIONARY on Frame 2 decodes cleanly.
+        let mut control = Vec::new();
+        decode(&[frame1.as_slice(), frame2_valid].concat()[..], &mut control, opt).unwrap();
+        assert_eq!(control, [plain1.as_slice(), plain1].concat());
+
+        let concat = [frame1.as_slice(), frame2_bad].concat();
+
+        // One-shot decode: Frame 1 is emitted, Frame 2 fails without leaking Frame 1's dict.
+        let mut out = Vec::new();
+        let err = decode(&concat[..], &mut out, opt).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(err.to_string(), expected_err);
+        assert_eq!(out, *plain1);
+
+        // Reused Decoder across both concatenated frames and separate calls.
+        let mut decoder = Decoder::default();
+        out.clear();
+        let err = decoder.decode(&concat[..], &mut out, opt).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(err.to_string(), expected_err);
+        assert_eq!(out, *plain1);
+
+        out.clear();
+        decoder.decode(&frame1[..], &mut out, opt).unwrap();
+        assert_eq!(out, *plain1);
+        let mut out2 = Vec::new();
+        let err = decoder.decode(&frame2_bad[..], &mut out2, opt).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(err.to_string(), expected_err);
+        assert!(out2.is_empty());
+
+        // Decoder remains usable after rejecting the isolated no-dict frame.
+        out.clear();
+        decoder.decode(&frame1[..], &mut out, opt).unwrap();
+        assert_eq!(out, *plain1);
+    }
 }

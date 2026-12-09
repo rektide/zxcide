@@ -25,7 +25,7 @@ Identify a case by `(generator revision, seed: u64, case index)`. Derive each ca
 | Mixed and distant | Alternate noise and repeated records across blocks; place repeated bytes about 64 KiB apart **inside a larger block** |
 | Seek groups | More than 64 blocks at 4 KiB, distinguishable neighboring blocks; ask for bytes straddling blocks 63 and 64 |
 | Concatenation | Multiple independently encoded frames, including an empty frame; change block size and checksum policy; cross a nonempty frame boundary in a range read |
-| Dictionary | Use a known vendored `.zxd` with generated related records. Respect the reference CLI's one-dictionary-per-invocation interface |
+| Dictionary | Use a known vendored `.zxd` with generated related records, both standalone and concatenated with no-dictionary frames. Respect the reference CLI's one-dictionary-per-invocation interface |
 
 Vary Rust split/packed/dense, representative C levels (including 1 and 7), checksum and index settings across the schedule. Do not require encoders to select a particular internal representation: the existing conformance corpus owns exact wire examples. For an indexed case every frame must be seekable.
 

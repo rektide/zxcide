@@ -431,3 +431,124 @@ fn rejects_invalid_configuration_without_io_even_in_serial() {
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
     }
 }
+
+fn patch_frame_header(frame: &[u8], block_log: Option<u8>, clear_dictionary: bool) -> Vec<u8> {
+    let mut out = frame.to_vec();
+    if let Some(log) = block_log {
+        out[5] = log;
+    }
+    if clear_dictionary {
+        out[6] &= !64;
+        out[7..11].fill(0);
+    }
+    const GOLD: u64 = 0x9e37_79b9_7f4a_7c15;
+    const C: u64 = 0xd2d8_4a61_d2d8_4a61;
+    let a = u64::from_le_bytes(out[..8].try_into().unwrap());
+    let b = u64::from_le_bytes(out[8..16].try_into().unwrap()) & 0xffff_ffff_ffff;
+    let sum = ((a ^ C)
+        .wrapping_mul(C)
+        .wrapping_add(b)
+        .wrapping_add(GOLD)
+        .wrapping_mul(GOLD)
+        >> 48) as u16;
+    out[14..16].copy_from_slice(&sum.to_le_bytes());
+    out
+}
+
+#[test]
+fn warm_pool_isolates_no_dictionary_frame_from_prior_dictionary() {
+    let dicts = dictionaries();
+    let opts = DecodeOptions {
+        dictionaries: &dicts,
+        max_output: None,
+    };
+
+    // Case (a): Frame 1 uses dict_text across multiple 4 KiB blocks (plus a dict-Huffman frame),
+    // and Frame 2 has the same block_log with HAS_DICTIONARY = 0 and literal encoding 3.
+    let text_unit = fixtures("dict_seekable_l7.expected");
+    let text_multi_plain: Vec<u8> = text_unit.iter().copied().cycle().take(BLOCK * 6).collect();
+    let text_multi = serial(
+        &text_multi_plain,
+        EncodeOptions {
+            block_log: 12,
+            mode: Mode::Dense,
+            checksum: true,
+            seekable: true,
+            dictionary: Some(&dicts[1]),
+        },
+    );
+    let text_huf_valid = patch_frame_header(&fixtures("dict_seekable_l7.zxc"), Some(12), false);
+    assert_eq!(text_huf_valid[16], 1);
+    assert_eq!(text_huf_valid[32], 3, "expected dictionary Huffman literals");
+    let text_huf_no_dict = patch_frame_header(&text_huf_valid, None, true);
+    let text_prefix = [text_multi.as_slice(), &text_huf_valid].concat();
+    let text_prefix_plain = [text_multi_plain.as_slice(), &text_unit].concat();
+
+    // Case (b): Frame 1 uses dict_http across multiple 4 KiB blocks,
+    // and Frame 2 has the same block_log with HAS_DICTIONARY = 0 and a match before block start.
+    let http_unit = fixtures("dict_http.expected");
+    let http_multi_plain: Vec<u8> = http_unit.iter().copied().cycle().take(BLOCK * 6).collect();
+    let http_prefix = serial(
+        &http_multi_plain,
+        EncodeOptions {
+            block_log: 12,
+            mode: Mode::Split,
+            checksum: true,
+            seekable: true,
+            dictionary: Some(&dicts[0]),
+        },
+    );
+    let http_valid = serial(
+        &http_unit,
+        EncodeOptions {
+            block_log: 12,
+            mode: Mode::Split,
+            checksum: true,
+            seekable: true,
+            dictionary: Some(&dicts[0]),
+        },
+    );
+    assert_eq!(http_valid[16], 1);
+    assert_eq!(http_valid[32], 0, "expected raw literals");
+    let http_no_dict = patch_frame_header(&http_valid, None, true);
+
+    for (prefix, prefix_plain, frame2_valid, frame2_plain, frame2_bad, expected_err) in [
+        (
+            &text_prefix,
+            &text_prefix_plain,
+            &text_huf_valid,
+            &text_unit,
+            &text_huf_no_dict,
+            "missing dictionary Huffman table",
+        ),
+        (
+            &http_prefix,
+            &http_multi_plain,
+            &http_valid,
+            &http_unit,
+            &http_no_dict,
+            "match before start of history",
+        ),
+    ] {
+        assert_eq!(prefix[5], frame2_bad[5], "same block_log keeps warm worker pool alive");
+        let valid_archive = [prefix.as_slice(), frame2_valid].concat();
+        let valid_expected = [prefix_plain.as_slice(), frame2_plain].concat();
+        let bad_archive = [prefix.as_slice(), frame2_bad].concat();
+
+        for &backend in Backend::available() {
+            for (workers, slots) in [(2, 2), (3, 4)] {
+                let cfg = config(backend, workers, slots);
+
+                let mut control = Vec::new();
+                decode(&valid_archive[..], &mut control, opts, cfg).unwrap();
+                assert_eq!(control, valid_expected, "{backend:?} workers={workers} slots={slots}");
+
+                let mut output = Vec::new();
+                let err = decode(&bad_archive[..], &mut output, opts, cfg).unwrap_err();
+                assert_eq!(err.kind(), io::ErrorKind::InvalidData, "{backend:?}");
+                assert_eq!(err.to_string(), expected_err, "{backend:?}");
+                assert_eq!(output, *prefix_plain, "{backend:?} workers={workers} slots={slots}");
+            }
+        }
+    }
+}

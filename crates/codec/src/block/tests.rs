@@ -59,7 +59,13 @@ fn section_buffers_survive_entropy_errors_and_release_on_smaller_raw_block() {
     assert!(worker.decode(h, &body, Some(&dict), 0, None).is_err());
     let (body, _, plain) = make(11, 7);
     let h = DataBlockHeader::parse(block_header(1, body.len() as u32), large).unwrap();
-    assert!(worker.decode(h, &body, None, 0, None).is_err());
+    let err = worker.decode(h, &body, None, 0, None).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    assert_eq!(err.to_string(), "data block dictionary does not match frame");
+    let no_dict_h = DataBlockHeader::parse(block_header(1, body.len() as u32), frame(16, false)).unwrap();
+    let err = worker.decode(no_dict_h, &body, None, 0, None).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    assert_eq!(err.to_string(), "missing dictionary Huffman table");
     assert_eq!(worker.decode(h, &body, Some(&dict), 0, None).unwrap().bytes, plain);
     assert!(worker.sections.literals.capacity() > 4096);
     assert!(worker.sections.tokens.capacity() > 4096 / 5);
@@ -459,4 +465,63 @@ fn dictionary_block_is_verified_and_bounded_before_write() {
         assert_eq!(err.to_string(), "block checksum mismatch");
         assert!(out.is_empty());
     }
+}
+
+#[test]
+fn block_decoder_without_dictionary_rejects_dict_huffman_and_history() {
+    use crate::wire::{FrameHeader, MAGIC, block_header, header_sum};
+    let make_frame = |dict| {
+        let mut header = [0; 16];
+        header[..4].copy_from_slice(&MAGIC);
+        header[4] = 9;
+        header[5] = 12;
+        header[6] = if dict { 64 } else { 0 };
+        let sum = header_sum(&header);
+        header[14..].copy_from_slice(&sum.to_le_bytes());
+        FrameHeader::parse(header).unwrap()
+    };
+    let mut table = [0; 128];
+    table[32] = 0x10; // A: canonical code 0
+    table[33] = 1; // B: canonical code 1
+    let mut dict = dictionary(b"ABCDE".to_vec());
+    dict.tree = Some(Tree::new(&table).unwrap());
+
+    let mut worker = BlockDecoder::default();
+    let with_dict = make_frame(true);
+    let no_dict = make_frame(false);
+
+    // SPL block using literal encoding 3 (shared dictionary Huffman table).
+    let mut huf_body = 0u32.to_le_bytes().to_vec();
+    huf_body.extend_from_slice(&8u32.to_le_bytes());
+    huf_body.extend_from_slice(&[3, 0, 0, 0]);
+    huf_body.extend_from_slice(&1u32.to_le_bytes());
+    huf_body.push(0xaa);
+    huf_body.resize(huf_body.len() + 32, 0);
+    let huf_with_dict = DataBlockHeader::parse(block_header(1, huf_body.len() as u32), with_dict).unwrap();
+    let huf_no_dict = DataBlockHeader::parse(block_header(1, huf_body.len() as u32), no_dict).unwrap();
+    assert_eq!(
+        worker
+            .decode(huf_with_dict, &huf_body, Some(&dict), 0, None)
+            .unwrap()
+            .bytes,
+        b"ABABABAB"
+    );
+    let err = worker.decode(huf_no_dict, &huf_body, None, 0, None).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    assert_eq!(err.to_string(), "missing dictionary Huffman table");
+
+    // SPL block whose match reaches before the start of the block (off > pos).
+    let match_body = single_match(1, b"XY", 5, 3);
+    let match_with_dict = DataBlockHeader::parse(block_header(1, match_body.len() as u32), with_dict).unwrap();
+    let match_no_dict = DataBlockHeader::parse(block_header(1, match_body.len() as u32), no_dict).unwrap();
+    assert_eq!(
+        worker
+            .decode(match_with_dict, &match_body, Some(&dict), 0, None)
+            .unwrap()
+            .bytes,
+        b"XYDEXYD"
+    );
+    let err = worker.decode(match_no_dict, &match_body, None, 0, None).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    assert_eq!(err.to_string(), "match before start of history");
 }

@@ -8,8 +8,8 @@ use std::{
 use xshell::Shell;
 
 // Bump when the mapping from (seed, index) to recipe, plaintext, or ranges changes.
-const GENERATOR_REV: u64 = 1;
-const SHAPES: u64 = 12;
+const GENERATOR_REV: u64 = 2;
+const SHAPES: u64 = 13;
 pub const DEFAULT_SEED: u64 = 0x5a58_432d_7639;
 pub const DEFAULT_CASES: u64 = SHAPES;
 const BLOCK: usize = 1 << 12;
@@ -59,6 +59,7 @@ struct Frame {
     level: u8,
     block_log: u8,
     checksum: bool,
+    dictionary: Option<&'static str>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -66,9 +67,35 @@ struct Case {
     family: &'static str,
     frames: Vec<Frame>,
     indexed: bool,
-    dictionary: Option<&'static str>,
     plain: Vec<u8>,
     ranges: Vec<(usize, usize)>,
+}
+
+impl Case {
+    fn dictionaries(&self) -> Vec<&'static str> {
+        let mut dicts = Vec::new();
+        for dict in self.frames.iter().filter_map(|frame| frame.dictionary) {
+            if !dicts.contains(&dict) {
+                dicts.push(dict);
+            }
+        }
+        dicts
+    }
+}
+
+fn http_records(rng: &mut Rng, count: usize) -> Vec<u8> {
+    let mut records = Vec::new();
+    for _ in 0..count {
+        let user = 10_000 + rng.below(90_000);
+        let suffix = ["profile", "settings", "history"][rng.below(3)];
+        records.extend_from_slice(
+            format!(
+                "GET /api/v1/users/{user}/{suffix} HTTP/1.1 Host: api.example.com Accept: application/json Accept-Encoding: gzip, br User-Agent: zxc-client/1.0 Connection: keep-alive "
+            )
+            .as_bytes(),
+        );
+    }
+    records
 }
 
 fn generate(seed: u64, index: u64) -> Case {
@@ -78,20 +105,19 @@ fn generate(seed: u64, index: u64) -> Case {
     let slot = index % SHAPES;
     let cycle = index / SHAPES;
     let mut boundaries = Vec::new();
-    let mut dictionary = None;
     let (family, indexed, inputs) = match slot {
-        0 => ("empty", true, vec![(12, true, vec![])]),
-        1 => ("one byte", false, vec![(12, false, rng.noise(1))]),
+        0 => ("empty", true, vec![(12, true, None, vec![])]),
+        1 => ("one byte", false, vec![(12, false, None, rng.noise(1))]),
         // The plaintext size field in the footer widens from one byte to two.
         2..=4 => (
             "footer width",
             slot != 4,
-            vec![(12, slot == 3, rng.noise(253 + slot as usize))],
+            vec![(12, slot == 3, None, rng.noise(253 + slot as usize))],
         ),
         5..=7 => (
             "4 KiB edge",
             slot == 7,
-            vec![(12, slot != 6, rng.periodic(BLOCK - 6 + slot as usize))],
+            vec![(12, slot != 6, None, rng.periodic(BLOCK - 6 + slot as usize))],
         ),
         8 => {
             let mut mixed = rng.noise(LARGE_BLOCK);
@@ -110,7 +136,7 @@ fn generate(seed: u64, index: u64) -> Case {
             mixed.extend(rng.noise(LARGE_BLOCK));
             mixed.extend(records.bytes().cycle().take(LARGE_BLOCK / 2));
             boundaries.extend([second, 2 * LARGE_BLOCK, 3 * LARGE_BLOCK]);
-            ("mixed blocks and distant match", true, vec![(17, false, mixed)])
+            ("mixed blocks and distant match", true, vec![(17, false, None, mixed)])
         }
         9 => {
             let mut input = Vec::new();
@@ -120,33 +146,37 @@ fn generate(seed: u64, index: u64) -> Case {
                 input.extend(plain);
             }
             boundaries.push(GROUP_EDGE); // between zero-based blocks 63 and 64
-            ("seek groups", true, vec![(12, true, input)])
+            ("seek groups", true, vec![(12, true, None, input)])
         }
         10 => (
             "concatenation",
             true,
             vec![
-                (12, false, rng.noise(BLOCK + 37)),
-                (13, true, vec![]),
-                (14, true, rng.periodic((1 << 14) + 73)),
+                (12, false, None, rng.noise(BLOCK + 37)),
+                (13, true, None, vec![]),
+                (14, true, None, rng.periodic((1 << 14) + 73)),
             ],
         ),
-        11 => {
-            dictionary = Some(HTTP_DICT);
-            let mut records = Vec::new();
-            for _ in 0..96 {
-                let user = 10_000 + rng.below(90_000);
-                let suffix = ["profile", "settings", "history"][rng.below(3)];
-                records.extend_from_slice(format!("GET /api/v1/users/{user}/{suffix} HTTP/1.1 Host: api.example.com Accept: application/json Accept-Encoding: gzip, br User-Agent: zxc-client/1.0 Connection: keep-alive ").as_bytes());
-            }
-            ("HTTP dictionary", true, vec![(12, true, records)])
-        }
+        11 => (
+            "HTTP dictionary",
+            true,
+            vec![(12, true, Some(HTTP_DICT), http_records(&mut rng, 96))],
+        ),
+        12 => (
+            "mixed dictionary concatenation",
+            true,
+            vec![
+                (12, true, Some(HTTP_DICT), http_records(&mut rng, 48)),
+                (12, false, None, rng.periodic(BLOCK + 37)),
+                (12, true, Some(HTTP_DICT), http_records(&mut rng, 32)),
+            ],
+        ),
         _ => unreachable!(),
     };
 
     let mut plain = Vec::new();
     let mut frames = Vec::new();
-    for (frame, (block_log, checksum, bytes)) in inputs.into_iter().enumerate() {
+    for (frame, (block_log, checksum, dictionary, bytes)) in inputs.into_iter().enumerate() {
         let variant = slot + frame as u64;
         let mode = ["split", "packed", "dense"][((variant + cycle % 3) % 3) as usize];
         let level = [1, 3, 5, 7][((variant + cycle % 4) % 4) as usize];
@@ -163,6 +193,7 @@ fn generate(seed: u64, index: u64) -> Case {
             level,
             block_log,
             checksum,
+            dictionary,
         });
         plain.extend(bytes);
     }
@@ -186,7 +217,6 @@ fn generate(seed: u64, index: u64) -> Case {
         family,
         frames,
         indexed,
-        dictionary,
         plain,
         ranges,
     }
@@ -211,8 +241,12 @@ pub fn check(
             replay_path(rust),
         );
         let recipe = format!(
-            "generator revision {GENERATOR_REV}, seed {seed}, case {index}: {}\nindexed: {}; dictionary: {:?}\nframes: {:#?}\nranges (start, length): {:?}\nC CLI: {c:?}\nRust CLI: {rust:?}\nReplay: {replay}",
-            case.family, case.indexed, case.dictionary, case.frames, case.ranges,
+            "generator revision {GENERATOR_REV}, seed {seed}, case {index}: {}\nindexed: {}; dictionaries: {:?}\nframes: {:#?}\nranges (start, length): {:?}\nC CLI: {c:?}\nRust CLI: {rust:?}\nReplay: {replay}",
+            case.family,
+            case.indexed,
+            case.dictionaries(),
+            case.frames,
+            case.ranges,
         );
         let scratch = tempfile::Builder::new()
             .prefix("generated-interop-")
@@ -255,7 +289,12 @@ fn replay_path(path: &Path) -> String {
 fn verify(sh: &Shell, c: &Path, rust: &Path, dir: &Path, case: &Case, backend: Option<&str>) -> Result<()> {
     let rust_archive = dir.join("rust.zxc");
     let c_archive = dir.join("c.zxc");
-    let dictionary = case.dictionary.into_iter().flat_map(|path| ["-D", path]);
+    let decode_dicts = case.dictionaries();
+    ensure!(
+        decode_dicts.len() <= 1,
+        "reference C CLI accepts at most one dictionary per invocation"
+    );
+    let decode_dictionary = decode_dicts.iter().flat_map(|&path| ["-D", path]);
     let execution = backend
         .into_iter()
         .flat_map(|name| ["--threads", "3", "--slots", "4", "--backend", name]);
@@ -264,10 +303,11 @@ fn verify(sh: &Shell, c: &Path, rust: &Path, dir: &Path, case: &Case, backend: O
         let input = dir.join("frame-input.bin");
         fs::write(&input, &case.plain[start..start + frame.len])?;
         start += frame.len;
+        let frame_dictionary = frame.dictionary.into_iter().flat_map(|path| ["-D", path]);
         let mut r = Command::new(rust);
         r.args(["encode", "--mode", frame.mode, "--block-log"])
             .arg(frame.block_log.to_string())
-            .args(dictionary.clone());
+            .args(frame_dictionary.clone());
         if !frame.checksum {
             r.arg("--no-checksum");
         }
@@ -288,7 +328,7 @@ fn verify(sh: &Shell, c: &Path, rust: &Path, dir: &Path, case: &Case, backend: O
             .arg(format!("{}K", 1u32 << (frame.block_log - 10)))
             .arg(format!("-{}", frame.level))
             .arg(if frame.checksum { "-C" } else { "-N" })
-            .args(dictionary.clone());
+            .args(frame_dictionary);
         if case.indexed {
             reference.arg("-S");
         }
@@ -317,9 +357,12 @@ fn verify(sh: &Shell, c: &Path, rust: &Path, dir: &Path, case: &Case, backend: O
     }
     let output = dir.join("actual.bin");
     let mut c_decode = Command::new(c);
-    c_decode.args(["-qdc", "-T1"]).args(dictionary.clone());
+    c_decode.args(["-qdc", "-T1"]).args(decode_dictionary.clone());
     let mut rust_decode = Command::new(rust);
-    rust_decode.arg("decode").args(dictionary.clone()).args(execution);
+    rust_decode
+        .arg("decode")
+        .args(decode_dictionary.clone())
+        .args(execution);
     for (direction, command, archive) in [
         ("Rust archive -> C full decode", &mut c_decode, &rust_archive),
         ("C archive -> Rust full decode", &mut rust_decode, &c_archive),
@@ -340,7 +383,7 @@ fn verify(sh: &Shell, c: &Path, rust: &Path, dir: &Path, case: &Case, backend: O
                     .arg(&archive)
                     .arg(start.to_string())
                     .arg(len.to_string())
-                    .args(dictionary.clone());
+                    .args(decode_dictionary.clone());
                 run(sh, &mut command, None, File::create(&output)?)?;
                 exact(&case.plain[start..start + len], &fs::read(&output)?, start)
             })()
