@@ -1,11 +1,13 @@
 //! Independent block encoding with a 64 KiB match window.
 use crate::{Dictionary, EncodeOptions, Mode, wire::checksum};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 mod dense_match;
 
 const MATCH_SLOTS: usize = 65536;
 const MIN_SEED_DICTIONARY: usize = 16 * 1024;
 const MAX_SEEDED_BLOCK_LOG: u8 = 14;
+const MAX_SEEDED_DENSE_BLOCK_LOG: u8 = 16;
 const FIRST_SEEDED_INDEX: u64 = 16;
 
 #[cfg(test)]
@@ -25,6 +27,7 @@ pub struct BlockEncoder {
     dense_match: dense_match::Parser,
     matches: Vec<Match>,
     history: Vec<u8>,
+    history_dict: Option<u64>,
     payload: Vec<u8>,
     dense: Vec<u8>,
 }
@@ -60,9 +63,13 @@ fn seed_prefix(data: &[u8], range: std::ops::Range<usize>, table: &mut [u32]) {
     }
 }
 
+fn should_seed(seed_ready: bool, uses: &AtomicUsize, index: u64) -> bool {
+    seed_ready || index >= FIRST_SEEDED_INDEX || uses.fetch_add(1, Ordering::Relaxed) >= FIRST_SEEDED_INDEX as usize
+}
+
 fn prepare_seed(data: &[u8], dict: &Dictionary, table: &mut Vec<u32>) {
     let prefix = dict.content.len();
-    let interior = prefix - 3;
+    let interior = prefix.saturating_sub(3);
     let mut seeded_here = false;
     let seed = dict.match_seed.get_or_init(|| {
         // Seed the current block's scratch too: the initializing worker need
@@ -169,26 +176,36 @@ impl BlockEncoder {
             ..
         } = opt;
         let (input, prefix) = if let Some(d) = dict {
-            self.history.clear();
-            self.history.extend_from_slice(&d.content);
+            let prefix = d.content.len();
+            if self.history_dict == Some(d.uid) && self.history.len() >= prefix {
+                self.history.truncate(prefix);
+            } else {
+                self.history_dict = None;
+                self.history.clear();
+                self.history.extend_from_slice(&d.content);
+                self.history_dict = Some(d.uid);
+                crate::probe!({ add("copy:history prefix", prefix) });
+            }
             self.history.extend_from_slice(plain);
-            crate::probe!({
-                add("copy:history prefix", d.content.len());
-                add("copy:history plain", plain.len());
-            });
-            (&self.history[..], d.content.len())
+            crate::probe!({ add("copy:history plain", plain.len()) });
+            (&self.history[..], prefix)
         } else {
             (plain, 0)
         };
         if matches!(mode, Mode::Dense) {
-            self.dense_match.parse(input, prefix, &mut self.matches);
+            let seed = dict.filter(|d| {
+                block_log <= MAX_SEEDED_DENSE_BLOCK_LOG
+                    && prefix >= MIN_SEED_DICTIONARY
+                    && should_seed(d.dense_seed.get().is_some(), &d.dense_uses, index)
+            });
+            self.dense_match.parse(input, prefix, seed, &mut self.matches);
         } else {
             // Keep the single-slot parser and its shared dictionary snapshot
-            // for the cheaper modes. Dense builds its own chain per block.
+            // for the cheaper modes.
             let seed = dict.filter(|d| {
                 block_log <= MAX_SEEDED_BLOCK_LOG
                     && prefix >= MIN_SEED_DICTIONARY
-                    && (index >= FIRST_SEEDED_INDEX || d.match_seed.get().is_some())
+                    && should_seed(d.match_seed.get().is_some(), &d.match_uses, index)
             });
             parse(input, prefix, seed, &mut self.table, &mut self.matches);
         }

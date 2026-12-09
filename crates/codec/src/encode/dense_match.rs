@@ -1,13 +1,14 @@
 //! Bounded hash-chain search and approximate bit-priced parsing for Dense.
 
 use super::Match;
+use crate::{Dictionary, dict::DenseSeed};
 use std::ops::Range;
 
-const HASH_BITS: usize = 17;
+pub(super) const HASH_BITS: usize = 17;
 const WINDOW: usize = 1 << 16;
 const SEARCH_DEPTH: usize = 24;
 const SPAN: usize = 32 * 1024;
-const MIN_MATCH: usize = 5;
+pub(super) const MIN_MATCH: usize = 5;
 const LONG_MATCH: usize = 128;
 const LONG_MATCH_TAIL: usize = 16;
 
@@ -20,8 +21,8 @@ const SEQUENCE_BITS: u32 = 16 + 5;
 /// 64K-entry ring of predecessor deltas, and states for a 32 KiB parse span.
 #[derive(Default)]
 pub(super) struct Parser {
-    heads: Vec<u32>,
-    links: Vec<u16>,
+    pub(super) heads: Vec<u32>,
+    pub(super) links: Vec<u16>,
     states: Vec<State>,
 }
 
@@ -66,10 +67,60 @@ impl Parser {
         prev
     }
 
-    fn index(&mut self, data: &[u8], range: Range<usize>) {
+    pub(super) fn reset_tables(&mut self) {
+        self.heads.clear();
+        self.heads.resize(1 << HASH_BITS, u32::MAX);
+        crate::probe!({
+            add("fill:dense heads (ff)", self.heads.len() * 4);
+            if self.links.len() < WINDOW {
+                add("zero:dense links", (WINDOW - self.links.len()) * 2);
+            }
+        });
+        self.links.resize(WINDOW, 0);
+    }
+
+    pub(super) fn index(&mut self, data: &[u8], range: Range<usize>) {
         for at in range.start..range.end.min(data.len().saturating_sub(MIN_MATCH - 1)) {
             self.insert(at, word(data, at), data[at + 4]);
         }
+    }
+
+    pub(super) fn prepare_seed(&mut self, data: &[u8], dict: &Dictionary) {
+        let prefix = dict.content.len();
+        debug_assert!(prefix <= WINDOW);
+        let interior = prefix.saturating_sub(MIN_MATCH - 1);
+        let mut seeded_here = false;
+        let seed = dict.dense_seed.get_or_init(|| {
+            // Seed the current block's scratch too: the initializing worker need
+            // not copy the snapshot back after making it.
+            self.reset_tables();
+            self.index(&dict.content, 0..interior);
+            crate::probe!({
+                add("index:dense dictionary prefix", interior * 6);
+                add("copy:make dense seed", self.heads.len() * 4 + interior * 2);
+            });
+            seeded_here = true;
+            DenseSeed {
+                heads: Box::from(&self.heads[..]),
+                links: Box::from(&self.links[..interior]),
+            }
+        });
+        if !seeded_here {
+            self.heads.clear();
+            self.heads.extend_from_slice(&seed.heads);
+            crate::probe!({
+                if self.links.len() < WINDOW {
+                    add("zero:dense links", (WINDOW - self.links.len()) * 2);
+                }
+                add("copy:dense seed", seed.heads.len() * 4 + seed.links.len() * 2);
+            });
+            self.links.resize(WINDOW, 0);
+            self.links[..seed.links.len()].copy_from_slice(&seed.links);
+        }
+        // Apply the boundary entries last: these four five-byte keys straddle
+        // into the current block's plaintext.
+        self.index(data, interior..prefix);
+        crate::probe!({ add("index:dense dictionary prefix", (prefix - interior) * 6) });
     }
 
     fn longest(&self, data: &[u8], at: usize, word_at: u32, mut prev: usize) -> (usize, u16) {
@@ -104,19 +155,26 @@ impl Parser {
         (best, off)
     }
 
-    pub(super) fn parse(&mut self, data: &[u8], prefix: usize, matches: &mut Vec<Match>) {
+    pub(super) fn parse(&mut self, data: &[u8], prefix: usize, seed: Option<&Dictionary>, matches: &mut Vec<Match>) {
         zone!("Dense match finder");
         matches.clear();
         let n = data.len() - prefix;
         if n < MIN_MATCH {
             return;
         }
-        self.heads.clear();
-        self.heads.resize(1 << HASH_BITS, u32::MAX);
-        self.links.resize(WINDOW, 0);
-        // History is [dict | block]. Include dictionary keys that straddle
-        // the join: an overlapping match can keep copying from the output.
-        self.index(data, 0..prefix);
+        if let Some(dict) = seed {
+            self.prepare_seed(data, dict);
+        } else {
+            self.reset_tables();
+            // History is [dict | block]. Include dictionary keys that straddle
+            // the join: an overlapping match can keep copying from the output.
+            self.index(data, 0..prefix);
+            crate::probe!({
+                if prefix > 0 {
+                    add("index:dense dictionary prefix", prefix * 6);
+                }
+            });
+        }
 
         let mut start = 0;
         while start < n {

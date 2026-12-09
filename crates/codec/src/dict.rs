@@ -4,7 +4,25 @@ use crate::{
     require,
     wire::{checksum, header_sum},
 };
-use std::{io, sync::OnceLock};
+use std::{
+    io,
+    sync::{
+        OnceLock,
+        atomic::{AtomicU64, AtomicUsize, Ordering},
+    },
+};
+
+static NEXT_UID: AtomicU64 = AtomicU64::new(1);
+
+fn next_uid() -> u64 {
+    NEXT_UID.fetch_add(1, Ordering::Relaxed)
+}
+
+#[derive(Debug)]
+pub(crate) struct DenseSeed {
+    pub(crate) heads: Box<[u32]>,
+    pub(crate) links: Box<[u16]>,
+}
 
 /// An authenticated-by-ID (non-cryptographic) `.zxd` v2 dictionary.
 #[derive(Debug)]
@@ -12,7 +30,11 @@ pub struct Dictionary {
     pub(crate) content: Vec<u8>,
     pub(crate) tree: Option<Tree>,
     pub(crate) id: u32,
+    pub(crate) uid: u64,
+    pub(crate) match_uses: AtomicUsize,
     pub(crate) match_seed: OnceLock<Box<[u32]>>,
+    pub(crate) dense_uses: AtomicUsize,
+    pub(crate) dense_seed: OnceLock<DenseSeed>,
 }
 impl Dictionary {
     /// Parse and validate the content, optional shared codebook and their binding.
@@ -44,9 +66,28 @@ impl Dictionary {
             content: content.to_vec(),
             tree,
             id,
+            uid: next_uid(),
+            match_uses: AtomicUsize::new(0),
             match_seed: OnceLock::new(),
+            dense_uses: AtomicUsize::new(0),
+            dense_seed: OnceLock::new(),
         })
     }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(content: Vec<u8>) -> Self {
+        Self {
+            content,
+            tree: None,
+            id: 0,
+            uid: next_uid(),
+            match_uses: AtomicUsize::new(0),
+            match_seed: OnceLock::new(),
+            dense_uses: AtomicUsize::new(0),
+            dense_seed: OnceLock::new(),
+        }
+    }
+
     /// The ID frames reference to select this dictionary (zero is a valid ID).
     pub fn id(&self) -> u32 {
         self.id

@@ -89,12 +89,7 @@ fn section_buffers_survive_entropy_errors_and_release_on_smaller_raw_block() {
 }
 
 fn dictionary(content: Vec<u8>) -> Dictionary {
-    Dictionary {
-        content,
-        tree: None,
-        id: 0,
-        match_seed: Default::default(),
-    }
+    Dictionary::for_test(content)
 }
 
 // Use explicit tokens so encoder match choices cannot mask a decoder edge case.
