@@ -68,6 +68,12 @@ enum Task {
         /// Also measure the saved Rust executable from this completed run directory.
         #[arg(long, value_name = "RUN_DIR")]
         before: Option<PathBuf>,
+        /// Upstream C revision to fetch and build (default: pinned benchmark revision).
+        #[arg(long, value_name = "REV")]
+        ref_rev: Option<String>,
+        /// Upstream C Git repository URL or local path (default: hellobertrand/zxc).
+        #[arg(long, value_name = "URL_OR_PATH")]
+        ref_repo: Option<String>,
     },
     /// Run the pinned Silesia CLI scorecard (pass options after --).
     Scorecard {
@@ -100,6 +106,12 @@ enum Task {
         c_cli: Option<PathBuf>,
         /// Existing Rust executable. By default build zxcide-cli in release mode.
         rust_cli: Option<PathBuf>,
+        /// Upstream C revision to fetch and build (overrides ZXCIDE_ORACLE_REV and the frozen default).
+        #[arg(long, value_name = "REV", conflicts_with = "c_cli")]
+        ref_rev: Option<String>,
+        /// Upstream C Git repository URL or local path (default: hellobertrand/zxc).
+        #[arg(long, value_name = "URL_OR_PATH", conflicts_with = "c_cli")]
+        ref_repo: Option<String>,
         /// Run the generated gate using 3 Rust workers and 4 in-flight slots.
         #[arg(long, value_parser=["crossbeam","flume","kanal","crossfire","rayon"])]
         parallel_backend: Option<String>,
@@ -175,6 +187,8 @@ fn main() -> Result<()> {
             levels,
             decode_workers,
             concat,
+            ref_rev,
+            ref_repo,
         } => {
             let mut run = cmd!(
                 sh,
@@ -192,6 +206,12 @@ fn main() -> Result<()> {
             if let Some(before) = before {
                 run = run.arg("--before").arg(std::path::absolute(before)?);
             }
+            if let Some(ref_rev) = ref_rev {
+                run = run.arg("--ref-rev").arg(ref_rev);
+            }
+            if let Some(ref_repo) = ref_repo {
+                run = run.arg("--ref-repo").arg(resolve_repo_arg(&ref_repo)?);
+            }
             run.quiet().run()?;
             Ok(())
         }
@@ -202,6 +222,8 @@ fn main() -> Result<()> {
         Task::Interop {
             c_cli,
             rust_cli,
+            ref_rev,
+            ref_repo,
             parallel_backend,
             seed,
             cases,
@@ -209,7 +231,15 @@ fn main() -> Result<()> {
         } => {
             let c = match c_cli {
                 Some(path) => std::path::absolute(path)?,
-                None => interop::oracle(&sh, target)?,
+                None => {
+                    let rev =
+                        interop::resolve_rev(ref_rev.as_deref(), env::var(interop::ORACLE_REV_ENV).ok().as_deref())?;
+                    let repo = match ref_repo.as_deref() {
+                        Some(repo) => resolve_repo_arg(repo)?,
+                        None => interop::REPO.to_owned(),
+                    };
+                    interop::oracle(&sh, target, &rev, &repo)?
+                }
             };
             let rust = match rust_cli {
                 Some(path) => std::path::absolute(path)?,
@@ -419,4 +449,82 @@ fn perf(sh: &Shell, target: &Path, backend: Backend, case: &str, seconds: NonZer
     };
     println!("Report: perf report -i {}", out.join(report).display());
     Ok(())
+}
+
+fn resolve_repo_arg(repo: &str) -> Result<String> {
+    let path = Path::new(repo);
+    if path.exists() {
+        Ok(std::path::absolute(path)?.to_string_lossy().into_owned())
+    } else {
+        Ok(repo.to_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Task;
+    use clap::Parser;
+
+    #[test]
+    fn interop_parses_ref_rev_and_ref_repo() {
+        let task = Task::try_parse_from([
+            "cargo-xtask",
+            "interop",
+            "--ref-rev",
+            "ae1c9ab0123456789abcdef0123456789abcdef0",
+            "--ref-repo",
+            "/tmp/zxc",
+            "--cases",
+            "0",
+        ])
+        .unwrap();
+        match task {
+            Task::Interop {
+                c_cli,
+                ref_rev,
+                ref_repo,
+                cases,
+                ..
+            } => {
+                assert!(c_cli.is_none());
+                assert_eq!(ref_rev.as_deref(), Some("ae1c9ab0123456789abcdef0123456789abcdef0"));
+                assert_eq!(ref_repo.as_deref(), Some("/tmp/zxc"));
+                assert_eq!(cases, 0);
+            }
+            _ => panic!("expected Interop task"),
+        }
+    }
+
+    #[test]
+    fn interop_rejects_ref_flags_with_explicit_c_cli() {
+        assert!(Task::try_parse_from(["cargo-xtask", "interop", "/tmp/zxc", "--ref-rev", "2992c28"]).is_err());
+        assert!(Task::try_parse_from(["cargo-xtask", "interop", "/tmp/zxc", "--ref-repo", "/tmp/repo"]).is_err());
+    }
+
+    #[test]
+    fn comparison_report_parses_ref_rev_and_ref_repo() {
+        let task = Task::try_parse_from([
+            "cargo-xtask",
+            "comparison-report",
+            "--quick",
+            "--ref-rev",
+            "5719a96f778226868b29dba621a8c4e302b74d7c",
+            "--ref-repo",
+            "/tmp/zxc",
+        ])
+        .unwrap();
+        match task {
+            Task::ComparisonReport {
+                quick,
+                ref_rev,
+                ref_repo,
+                ..
+            } => {
+                assert!(quick);
+                assert_eq!(ref_rev.as_deref(), Some("5719a96f778226868b29dba621a8c4e302b74d7c"));
+                assert_eq!(ref_repo.as_deref(), Some("/tmp/zxc"));
+            }
+            _ => panic!("expected ComparisonReport task"),
+        }
+    }
 }

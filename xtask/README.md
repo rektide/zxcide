@@ -10,7 +10,7 @@ cargo xtask <task> [options]
 
 | Task | What it does |
 | --- | --- |
-| `comparison-report` | Compare the current Rust CLI to the pinned C reference on verified Silesia inputs (`--quick`, `--files`, `--levels`, `--decode-workers`, `--concat`, `--before RUN_DIR`) |
+| `comparison-report` | Compare the current Rust CLI to the pinned C reference on verified Silesia inputs (`--quick`, `--files`, `--levels`, `--decode-workers`, `--concat`, `--before RUN_DIR`, `--ref-rev REV`, `--ref-repo URL_OR_PATH`) |
 | `scorecard` | Run the pinned Silesia CLI scorecard; pass scorecard options after `--` |
 | `ledger` | Rank native byte-movement sites and time the same cases without probes (`--component` also times the wide-Huffman WIT boundary) |
 | `fuzz-smoke` | Seed each libFuzzer target from the pinned corpus and run a bounded smoke test (`--runs`, default 2000) |
@@ -23,19 +23,20 @@ cargo xtask <task> [options]
 
 ## The interop gate
 
-`cargo xtask interop` is the bidirectional C cross-check that CI runs. By default it builds the pinned upstream C CLI under `target/oracle/` (network, CMake, and a C compiler required on first run), builds the Rust release CLI, then compares plaintext in both directions (180 combinations), checks range reads against freshly generated C archives (72 combinations), and runs a bounded suite of [generated valid-input cases](../doc/testing/generated-interop.md):
+`cargo xtask interop` is the bidirectional C cross-check that CI runs. By default it builds the pinned upstream C CLI under `target/oracle/` (network, CMake, and a C compiler required on first run), builds the Rust release CLI, then compares plaintext in both directions (198 combinations, including `--favor-decode-speed`), checks range reads against freshly generated C archives (72 combinations), and runs a bounded suite of [generated valid-input cases](../doc/testing/generated-interop.md):
 
 ```sh
 cargo xtask interop                          # full gate
 cargo xtask interop --seed 42 --cases 24     # explore another seed
 cargo xtask interop --case 7                 # replay one generated case
 cargo xtask interop /path/to/c-zxc /path/to/zxcide   # supply prebuilt binaries
+cargo xtask interop --ref-rev <SHA> --ref-repo /path/to/zxc  # test another upstream C commit
 cargo xtask interop --parallel-backend flume # cross-check one parallel transport
 ```
 
 ## Environment
 
-Benchmarks and probes are steered by `ZXCIDE_BENCH_*` variables, `ZXCIDE_COMPONENT` (path to the component under test), and `ZXCIDE_JITDUMP` (JIT dump capture). See [the profiling guide](../doc/profiling/README.md).
+`ZXCIDE_ORACLE_REV` overrides the default upstream C revision built by `cargo xtask interop` when `--ref-rev` is not passed (both accept a 7–40 character hex commit SHA; remote shallow fetches require a full 40-character SHA). Benchmarks and probes are steered by `ZXCIDE_BENCH_*` variables, `ZXCIDE_COMPONENT` (path to the component under test), and `ZXCIDE_JITDUMP` (JIT dump capture). See [the profiling guide](../doc/profiling/README.md).
 
 ## Related
 

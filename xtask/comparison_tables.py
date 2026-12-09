@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 from statistics import median
 
+from comparison_build import PERF_REV
 from scorecard import FILES
 
 MODES = {'split': 'C3', 'dense': 'C7'}
@@ -265,6 +266,8 @@ def validate_v2(raw):
           and (quota is None or type(quota) in (int, float) and math.isfinite(quota) and quota > 0),
           'invalid CPU budget')
     check(raw['decode_policy'] == worker_policy(raw), 'invalid decode policy')
+    c_rev = raw['binaries']['c'].get('build', {}).get('revision')
+    pinned_c = c_rev is None or c_rev == PERF_REV
     for impl, binary in raw['binaries'].items():
         check(binary['path'] == f'bin/{impl}' and valid_digest(binary['sha256']), f'invalid binary identity: {impl}')
     keys = {archive_key('encode', p, i) for p, i in rows(raw, 'encode')}
@@ -272,8 +275,8 @@ def validate_v2(raw):
         check(valid_identity(entry) and set(entry['archives']) == keys, f'incomplete archive matrix: {name}')
         for key, arc in entry['archives'].items():
             check(valid_identity(arc), f'invalid archive identity: {name}/{key}')
-            if key.startswith('c.'):
-                check(arc['sha256'] == arc['frozen_sha256'], f'fixed archive mismatch: {name}/{key}')
+            if key.startswith('c.') and (pinned_c or 'frozen_sha256' in arc):
+                check(arc['sha256'] == arc.get('frozen_sha256'), f'fixed archive mismatch: {name}/{key}')
     points = set(decode_points(raw)) if raw['concat'] else set()
     check(set(raw['bundles']) == points, 'wrong concat levels')
     for point, bundle in raw['bundles'].items():

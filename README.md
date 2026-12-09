@@ -252,7 +252,7 @@ See [Linux codec correctness under QEMU](doc/testing/linux-qemu.md) to run the A
 cargo xtask interop
 ```
 
-Runs the same cross-check as [CI](.github/workflows/check.yml): uses Git, CMake, and a C compiler to build the pinned upstream C CLI under `target/oracle/` (network required on first run), builds the Rust release CLI, compares plaintext in both directions (180 combinations), checks range reads against freshly generated C archives (72 combinations), and runs a bounded suite of [generated valid-input cases](doc/testing/generated-interop.md) covering block edges, long matches, dictionary frames, and concatenation.
+Runs the same cross-check as [CI](.github/workflows/check.yml): uses Git, CMake, and a C compiler to build the pinned upstream C CLI under `target/oracle/` (network required on first run), builds the Rust release CLI, compares plaintext in both directions (198 combinations), checks range reads against freshly generated C archives (72 combinations), and runs a bounded suite of [generated valid-input cases](doc/testing/generated-interop.md) covering block edges, long matches, dictionary frames, and concatenation.
 
 ```sh
 # Supply prebuilt binaries directly

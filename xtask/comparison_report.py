@@ -16,7 +16,7 @@ import traceback
 import uuid
 import zipfile
 
-from comparison_build import PERF_REV, ROOT, build_current, build_reference, host, snapshot
+from comparison_build import PERF_REV, REPO, ROOT, build_current, build_reference, host, snapshot, validate_rev
 from comparison_tables import (DEFAULT_DECODE_WORKERS, QUICK, SAMPLES, SEED, archive_key, archive_path, bundle_members, bundle_path,
                                 check, decode_points, encode_argv, files_arg, jobs_v2, levels_arg, matrix_lines, render, rows, source_key,
                                 tsv, validate, verification_plan, worker_policy, workers_arg)
@@ -25,6 +25,13 @@ from scorecard import FILES, URL, ZIP_SHA, sha, verified_zip
 MANIFEST = ROOT / 'doc/profiling/scorecard/dense-full-smoke-20261120.json'
 LEVEL_HASHES = MANIFEST.with_name('upstream-level-hashes.json')
 CHUNK = 1024 * 1024
+
+
+def rev_arg(text):
+    try:
+        return validate_rev(text)
+    except ValueError as err:
+        raise argparse.ArgumentTypeError(str(err)) from err
 
 
 def identity(path):
@@ -69,11 +76,14 @@ def exact_decode(argv, run, names, log):
             raise
 
 
-def prepare(raw, run, corpus, log):
+def prepare(raw, run, corpus, log, pinned_c=True):
     old = json.loads(MANIFEST.read_text())['files']
-    pins = json.loads(LEVEL_HASHES.read_text())
-    check(pins['upstream_revision'] == PERF_REV and pins['corpus_zip_sha256'] == ZIP_SHA, 'wrong level manifest pins')
-    check(set(pins['files']) == set(FILES) == set(old), 'wrong manifest scope')
+    pins = json.loads(LEVEL_HASHES.read_text()) if pinned_c else None
+    if pinned_c:
+        check(pins['upstream_revision'] == PERF_REV and pins['corpus_zip_sha256'] == ZIP_SHA, 'wrong level manifest pins')
+        check(set(pins['files']) == set(FILES) == set(old), 'wrong manifest scope')
+    else:
+        check(set(FILES) == set(old), 'wrong manifest scope')
     with zipfile.ZipFile(corpus) as z:
         check(sorted(z.namelist()) == sorted(FILES), f'unexpected ZIP member set: {corpus}')
         for name in raw['selected_files']:
@@ -91,7 +101,7 @@ def prepare(raw, run, corpus, log):
                 with (run / archive).open('wb') as out:
                     sp.run(encode_argv(impl, point, name), cwd=run, stdout=out, stderr=log, check=True)
                 arc = archives[key] = identity(run / archive)
-                if impl == 'c':
+                if impl == 'c' and pinned_c:
                     pin = pins['files'][name][point[1:]]
                     check(arc['sha256'] == pin, f'fixed archive hash mismatch: {archive}')
                     if point in ('C3', 'C7'):
@@ -166,15 +176,20 @@ def measure(args, run, log):
         print(line, file=log, flush=True)
     print(f'Corpus {"cache hit" if cached else "download"}: {corpus}', file=log, flush=True)
     verified_zip(corpus)
-    raw['binaries']['c'] = build_reference(args.target / 'comparison-report/cache', run, machine, log)
+    ref_rev = validate_rev(getattr(args, 'ref_rev', PERF_REV))
+    ref_repo = getattr(args, 'ref_repo', REPO)
+    raw['binaries']['c'] = build_reference(
+        args.target / 'comparison-report/cache', run, machine, log, rev=ref_rev, repo=ref_repo)
     raw['binaries']['current'] = build_current(run, log)
     if args.before:
         raw['binaries']['before'] = load_before(args.before.resolve(), run)
     raw['decode_policy'] = worker_policy(raw)
+    c_rev = raw['binaries']['c'].get('build', {}).get('revision')
+    pinned_c = PERF_REV.startswith(ref_rev) if c_rev is None else c_rev == PERF_REV
     work = run / 'scratch'
     work.mkdir()
     try:
-        prepare(raw, run, corpus, log)
+        prepare(raw, run, corpus, log, pinned_c=pinned_c)
         sample(raw, run, log)
     finally:
         shutil.rmtree(work)
@@ -219,10 +234,14 @@ def main():
     p.add_argument('--levels', type=levels_arg, default='1,3,7')
     p.add_argument('--decode-workers', type=workers_arg, default=DEFAULT_DECODE_WORKERS)
     p.add_argument('--concat', action='store_true')
+    p.add_argument('--ref-rev', type=rev_arg, default=PERF_REV)
+    p.add_argument('--ref-repo', default=REPO)
     args = p.parse_args()
     if args.concat and args.files and len(args.files) < 2:
         p.error('--concat requires at least two files')
     args.target = args.target.resolve()
+    if Path(args.ref_repo).exists():
+        args.ref_repo = str(Path(args.ref_repo).resolve())
     publish(args)
 
 

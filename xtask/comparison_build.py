@@ -49,7 +49,7 @@ def cpu_quota(proc=Path('/proc/self')):
     quotas = []
     for mount in mounts:
         pre, post = mount.split(' - ', 1)
-        kind, _, options = post.split()
+        kind, _, options = post.split(' ', 2)
         if kind not in groups or (kind == 'cgroup' and 'cpu' not in options.split(',')):
             continue
         root, base = map(mount_path, pre.split()[3:5])
@@ -95,22 +95,42 @@ def build_current(run, log):
     return snapshot(cli['executable'], run, 'current', build)
 
 
-def build_reference(cache, run, machine, log):
-    root = cache / PERF_REV
+def validate_rev(rev):
+    if not isinstance(rev, str) or re.fullmatch(r'[0-9a-fA-F]{7,40}', rev) is None:
+        raise ValueError(f'invalid git revision (expected 7..40 hex characters): {rev!r}')
+    return rev.lower()
+
+
+def rev_matches(head, rev):
+    return re.fullmatch(r'[0-9a-f]{40}', head) is not None and head.startswith(rev)
+
+
+def build_reference(cache, run, machine, log, rev=PERF_REV, repo=REPO):
+    target_rev = validate_rev(rev)
+    root = cache / target_rev
     root.mkdir(parents=True, exist_ok=True)
     source = root / 'source'
     cached = source.exists()
     if not cached:
+        if len(target_rev) == 40:
+            fetch_rev = target_rev
+        elif Path(repo).exists():
+            fetch_rev = command(log, 'git', '-C', repo, 'rev-parse', '--verify', f'{target_rev}^{{commit}}', capture=True).lower()
+            if not rev_matches(fetch_rev, target_rev):
+                raise ValueError(f'resolved revision {fetch_rev} in {repo} did not match requested prefix {target_rev}')
+        else:
+            raise ValueError(f'short commit SHA {target_rev!r} cannot be shallow-fetched from remote {repo!r}; '
+                             'pass a full 40-character SHA or a local --ref-repo path')
         with tempfile.TemporaryDirectory(dir=root) as tmp:
             staged = Path(tmp) / 'source'
             command(log, 'git', 'init', '-q', staged)
-            command(log, 'git', '-C', staged, 'fetch', '--depth=1', REPO, PERF_REV)
+            command(log, 'git', '-C', staged, 'fetch', '--depth=1', repo, fetch_rev)
             command(log, 'git', '-C', staged, 'checkout', '-q', '--detach', 'FETCH_HEAD')
             staged.rename(source)
-    rev = command(log, 'git', '-C', source, 'rev-parse', 'HEAD', capture=True)
+    actual_rev = command(log, 'git', '-C', source, 'rev-parse', 'HEAD', capture=True)
     status = command(log, 'git', '-C', source, 'status', '--porcelain', '--ignored', capture=True)
-    if rev != PERF_REV or status:
-        raise ValueError(f'unexpected upstream revision or dirty source: {source}: {rev} {status}')
+    if not rev_matches(actual_rev, target_rev) or status:
+        raise ValueError(f'unexpected upstream revision or dirty source: {source}: {actual_rev} {status}')
     cc = shutil.which(os.environ.get('CC', 'cc'))
     if cc is None:
         raise ValueError('CC must name a native C compiler executable')
@@ -128,6 +148,6 @@ def build_reference(cache, run, machine, log):
     compile_ = ['cmake', '--build', str(build), '--parallel', '2']
     command(log, *configure, env=env)
     command(log, *compile_, env=env)
-    info = dict(revision=rev, url=REPO, cached_source=cached, source=str(source), toolchain=toolchain,
+    info = dict(revision=actual_rev, url=repo, cached_source=cached, source=str(source), toolchain=toolchain,
                 commands=[configure, compile_], compile_commands=json.loads((build / 'compile_commands.json').read_text()))
     return snapshot(build / 'zxc', run, 'c', info)
