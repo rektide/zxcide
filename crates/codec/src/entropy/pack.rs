@@ -134,7 +134,7 @@ impl Tree {
         let mut bits = [0usize; 256];
         let mut nrun = 0;
         while let Some((i, prefix)) = queue.pop_front() {
-            let node = &self.0[i];
+            let node = &self.nodes[i];
             let run = nrun as u8;
             if node.flat > 0 {
                 for (code, &s) in node.lookup.iter().enumerate() {
@@ -148,7 +148,7 @@ impl Tree {
             } else {
                 for (side, child) in node.child.into_iter().enumerate() {
                     if let Some(c) = child {
-                        if let Some(s) = self.0[c].symbol {
+                        if let Some(s) = self.nodes[c].symbol {
                             paths[s as usize] = Route {
                                 prefix,
                                 last: run,

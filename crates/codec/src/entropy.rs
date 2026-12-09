@@ -25,7 +25,10 @@ struct Node {
 }
 
 #[derive(Debug)]
-pub(crate) struct Tree(Vec<Node>);
+pub(crate) struct Tree {
+    nodes: Vec<Node>,
+    lengths: [u8; 256],
+}
 
 impl Tree {
     pub fn new(table: &[u8]) -> io::Result<Self> {
@@ -115,7 +118,11 @@ impl Tree {
                 _ => queue.extend(nodes[i].child.into_iter().flatten()),
             }
         }
-        Ok(Self(nodes))
+        Ok(Self { nodes, lengths })
+    }
+
+    pub(crate) fn lengths(&self) -> &[u8; 256] {
+        &self.lengths
     }
 
     #[cfg(test)]
@@ -133,14 +140,14 @@ impl Tree {
         scratch: &mut Vec<u8>,
     ) -> io::Result<&'a [u8]> {
         zone!("PivCo decode");
-        let mut order = Vec::with_capacity(self.0.len());
+        let mut order = Vec::with_capacity(self.nodes.len());
         let mut queue = VecDeque::from([(0, 0, count)]);
         init_prefix(output, count);
         while let Some((i, start, n)) = queue.pop_front() {
             if n == 0 {
                 continue;
             }
-            let node = &self.0[i];
+            let node = &self.nodes[i];
             if let Some(sym) = node.symbol {
                 output[start..start + n].fill(sym);
                 continue;

@@ -91,7 +91,7 @@ fn dense_search_can_use_an_older_longer_match() {
     let plain = b"ABCDE01234!ABCDE9=====ABCDE01234?";
     let at = plain.len() - 11;
     let mut matches = Vec::new();
-    dense_match::Parser::default().parse(plain, 0, None, &mut matches);
+    dense_match::Parser::default().parse(plain, 0, None, None, &mut matches);
     assert!(
         matches
             .iter()
@@ -104,7 +104,7 @@ fn dense_parse_can_shorten_a_match_to_start_the_next_one() {
     // Match lengths at plaintext positions 0 and 5 are 8 and 7. Taking
     // the full match at 0 would leave four literals rather than a match.
     let mut matches = Vec::new();
-    dense_match::Parser::default().parse(b"abcdefgh#fghijkl#abcdefghijkl", 17, None, &mut matches);
+    dense_match::Parser::default().parse(b"abcdefgh#fghijkl#abcdefghijkl", 17, None, None, &mut matches);
     assert_eq!(
         matches.iter().map(|m| (m.at, m.len)).collect::<Vec<_>>(),
         [(0, 5), (5, 7)]
@@ -146,7 +146,7 @@ fn dense_history_includes_dictionary_join_and_exact_window_limit() {
     dict.content.copy_from_slice(b"xyz");
     let plain = dict.content.repeat(64);
     let history = [&dict.content[..], &plain].concat();
-    parser.parse(&history, 3, None, &mut matches);
+    parser.parse(&history, 3, None, None, &mut matches);
     assert_eq!(matches.len(), 1);
     assert_eq!((matches[0].at, matches[0].len, matches[0].off), (0, plain.len(), 2));
     dense_roundtrip(&plain, Some(&dict), 12);
@@ -155,7 +155,7 @@ fn dense_history_includes_dictionary_join_and_exact_window_limit() {
     let bytes = &dict.content[..128];
     let plain = [&b"!"[..], bytes].concat();
     let history = [&dict.content[..], &plain].concat();
-    parser.parse(&history, dict.content.len(), None, &mut matches);
+    parser.parse(&history, dict.content.len(), None, None, &mut matches);
     assert_eq!(matches.len(), 1);
     assert_eq!(
         (matches[0].at, matches[0].len, matches[0].off),
@@ -164,7 +164,7 @@ fn dense_history_includes_dictionary_join_and_exact_window_limit() {
     dense_roundtrip(&plain, Some(&dict), 12);
 
     let beyond_window = [&dict.content[..], b"!?", bytes].concat();
-    parser.parse(&beyond_window, dict.content.len(), None, &mut matches);
+    parser.parse(&beyond_window, dict.content.len(), None, None, &mut matches);
     assert!(matches.is_empty());
 }
 
@@ -172,7 +172,7 @@ fn dense_history_includes_dictionary_join_and_exact_window_limit() {
 fn dense_long_match_extends_past_parse_spans_and_roundtrips() {
     let plain = vec![0x42; 1 << 21];
     let mut matches = Vec::new();
-    dense_match::Parser::default().parse(&plain, 0, None, &mut matches);
+    dense_match::Parser::default().parse(&plain, 0, None, None, &mut matches);
     assert_eq!(matches.len(), 1);
     assert_eq!((matches[0].at, matches[0].len, matches[0].off), (1, plain.len() - 1, 0));
     dense_roundtrip(&plain, None, 21);
@@ -409,4 +409,248 @@ fn history_prefix_copy_ledger_charges_only_on_dict_change() {
     let _ = encoder.encode(&plain, opt(Some(&b)), 0);
     let switched = crate::ledger::take();
     assert_eq!(switched.get("copy:history prefix"), Some(&(b.content.len() as u64)));
+}
+
+fn zxd_with_tree(content: &[u8], table: &[u8; 128]) -> Dictionary {
+    let mut raw = Vec::with_capacity(16 + content.len() + 128);
+    let mut h = [0u8; 16];
+    h[..4].copy_from_slice(&0x9cb0_d1c7u32.to_le_bytes());
+    h[4] = 2;
+    h[6..8].copy_from_slice(&(content.len() as u16).to_le_bytes());
+    let id = checksum(table, u64::from(checksum(content, 0)));
+    h[8..12].copy_from_slice(&id.to_le_bytes());
+    let sum = crate::wire::header_sum(&h).to_le_bytes();
+    h[14..16].copy_from_slice(&sum);
+    raw.extend_from_slice(&h);
+    raw.extend_from_slice(content);
+    raw.extend_from_slice(table);
+    Dictionary::from_bytes(&raw).unwrap()
+}
+
+#[test]
+fn dense_literal_costs_adapt_to_skew_uniform_and_dictionary_trees() {
+    // Exact integer log2 at powers of two, monotonic on 1..=512, and safe at u64::MAX.
+    for shift in 0..64u32 {
+        assert_eq!(dense_match::log2_q8(1u64 << shift), shift << 8);
+    }
+    assert_eq!(dense_match::log2_q8(u64::MAX), 64 << 8);
+    for x in 1..512u64 {
+        assert!(dense_match::log2_q8(x) <= dense_match::log2_q8(x + 1));
+    }
+
+    // Empty and small blocks without a dictionary tree price every byte as raw (8 bits).
+    assert_eq!(
+        dense_match::literal_costs(&[], None),
+        [dense_match::RAW_LITERAL_COST; 256]
+    );
+    assert_eq!(
+        dense_match::literal_costs(&[b'a'; 256], None),
+        [dense_match::RAW_LITERAL_COST; 256]
+    );
+
+    // Uniform high-entropy blocks fall back to raw (8 bits) rather than 11 bits.
+    let uniform: Vec<u8> = (0..=255u8).cycle().take(4096).collect();
+    assert_eq!(
+        dense_match::literal_costs(&uniform, None),
+        [dense_match::RAW_LITERAL_COST; 256]
+    );
+
+    // Skewed blocks price frequent bytes below raw and rare bytes above raw up to 11 bits.
+    let mut skewed = Vec::with_capacity(4096);
+    skewed.extend(std::iter::repeat_n(b' ', 2048));
+    skewed.extend(std::iter::repeat_n(b'0', 1024));
+    skewed.extend(std::iter::repeat_n(b',', 512));
+    skewed.extend(std::iter::repeat_n(b':', 511));
+    skewed.push(0xff);
+    let costs = dense_match::literal_costs(&skewed, None);
+    assert_eq!(costs[usize::from(b' ')], dense_match::MIN_LITERAL_COST);
+    assert_eq!(costs[usize::from(b'0')], 2 << dense_match::COST_SHIFT);
+    assert_eq!(costs[usize::from(b',')], 3 << dense_match::COST_SHIFT);
+    assert!(costs[usize::from(b':')] < dense_match::RAW_LITERAL_COST);
+    assert_eq!(costs[0xff], dense_match::MAX_LITERAL_COST);
+
+    // Small blocks with a covering shared dictionary tree use its exact code lengths.
+    let mut table = [0u8; 128];
+    // Canonical 4-symbol tree: ' '=1, 'a'=2, 'b'=3, 'c'=3 (Kraft = 1/2 + 1/4 + 1/8 + 1/8 = 1).
+    let set = |t: &mut [u8; 128], sym: u8, len: u8| {
+        t[usize::from(sym) / 2] |= len << (4 * (sym % 2));
+    };
+    set(&mut table, b' ', 1);
+    set(&mut table, b'a', 2);
+    set(&mut table, b'b', 3);
+    set(&mut table, b'c', 3);
+    let dict = zxd_with_tree(b"abc abc abc ", &table);
+    let dl = dict.tree.as_ref().unwrap().lengths();
+    let small_covered = b" a b c  a b c  a b c  a b c ".repeat(4);
+    assert!(small_covered.len() <= 256);
+    let dict_costs = dense_match::literal_costs(&small_covered, Some(dl));
+    assert_eq!(dict_costs[usize::from(b' ')], 1 << dense_match::COST_SHIFT);
+    assert_eq!(dict_costs[usize::from(b'a')], 2 << dense_match::COST_SHIFT);
+    assert_eq!(dict_costs[usize::from(b'b')], 3 << dense_match::COST_SHIFT);
+    assert_eq!(dict_costs[usize::from(b'z')], dense_match::MAX_LITERAL_COST);
+
+    // A flat 8-bit dictionary tree does not beat raw on a small block.
+    let flat_table = [0x88u8; 128];
+    let flat_dict = zxd_with_tree(b"0123456789abcdef", &flat_table);
+    assert_eq!(
+        dense_match::literal_costs(&small_covered, Some(flat_dict.tree.as_ref().unwrap().lengths())),
+        [dense_match::RAW_LITERAL_COST; 256]
+    );
+
+    // An uncovered large skewed block falls back to inline estimates instead of
+    // pricing common bytes as missing from the dictionary tree.
+    let mut uncovered = Vec::with_capacity(2048);
+    uncovered.extend(std::iter::repeat_n(b'x', 1024));
+    uncovered.extend(std::iter::repeat_n(b'y', 512));
+    uncovered.extend(std::iter::repeat_n(b'z', 512));
+    let fallback_costs = dense_match::literal_costs(&uncovered, Some(dl));
+    assert_eq!(fallback_costs[usize::from(b'x')], 1 << dense_match::COST_SHIFT);
+    assert_eq!(fallback_costs[usize::from(b'y')], 2 << dense_match::COST_SHIFT);
+    assert_eq!(fallback_costs[usize::from(b'z')], 2 << dense_match::COST_SHIFT);
+
+    // Worst-case full-span parse cannot overflow u32 path costs.
+    assert!(dense_match::SPAN as u64 * u64::from(dense_match::MAX_LITERAL_COST) < u64::from(u32::MAX));
+    let mut span_plus = vec![b' '; dense_match::SPAN + 128];
+    for (i, b) in span_plus.iter_mut().enumerate().step_by(97) {
+        *b = (i as u8).wrapping_mul(37) | 0x80;
+    }
+    let mut matches = Vec::new();
+    dense_match::Parser::default().parse(&span_plus, 0, None, Some(dl), &mut matches);
+}
+
+#[test]
+fn dense_seeded_matches_unseeded_with_dictionary_huffman_tree() {
+    // Build a >= MIN_SEED_DICTIONARY dictionary that also carries a shared Huffman tree.
+    let mut table = [0u8; 128];
+    // 16-symbol tree covering '0'..='7' (3 bits) and 'a'..='h' (5 bits):
+    // Kraft = 8 * 2^-3 + ... wait: use 8 symbols at 3 bits? Kraft = 8 * 1/8 = 1!
+    // Use 4 symbols at 2 bits? Better: 16 symbols with varying lengths summing to 1:
+    // ' ' = 1 (1/2), '0'..='3' = 4 (4/16 = 1/4), 'a'..='h' = 5 (8/32 = 1/4) -> total = 1!
+    let set = |t: &mut [u8; 128], sym: u8, len: u8| {
+        t[usize::from(sym) / 2] |= len << (4 * (sym % 2));
+    };
+    set(&mut table, b' ', 1);
+    for b in b'0'..=b'3' {
+        set(&mut table, b, 4);
+    }
+    for b in b'a'..=b'h' {
+        set(&mut table, b, 5);
+    }
+    let alphabet = b"    0123abcdefgh";
+    let mut seed = 0x1234_5678_9abc_def0u64;
+    let content: Vec<u8> = (0..MIN_SEED_DICTIONARY + 256)
+        .map(|_| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            alphabet[(seed as usize) % alphabet.len()]
+        })
+        .collect();
+    let dict = zxd_with_tree(&content, &table);
+    assert!(dict.tree.is_some());
+
+    let mut cached = BlockEncoder::default();
+    let mut unseeded = BlockEncoder::default();
+    for (index, len) in [(0, 192), (FIRST_SEEDED_INDEX, 192), (FIRST_SEEDED_INDEX + 1, 2048)] {
+        let mut plain: Vec<u8> = (0..len)
+            .map(|i| alphabet[(i * 7 + index as usize * 3) % alphabet.len()])
+            .collect();
+        plain[8..48].copy_from_slice(&content[content.len() - 40..]);
+        let opt = EncodeOptions {
+            block_log: 12,
+            mode: Mode::Dense,
+            dictionary: Some(&dict),
+            ..Default::default()
+        };
+        let actual = cached.encode(&plain, opt, index);
+        let expected = unseeded.encode(&plain, EncodeOptions { block_log: 19, ..opt }, index);
+        assert_eq!(
+            (actual.kind, actual.payload, actual.checksum),
+            (expected.kind, expected.payload, expected.checksum),
+            "index={index} len={len}"
+        );
+        dense_roundtrip(&plain, Some(&dict), 12);
+    }
+    assert!(dict.dense_seed.get().is_some());
+}
+
+#[test]
+fn dense_record_like_data_roundtrips_with_and_without_dictionary() {
+    let mut rng = 0x5eed_cafe_1234_5678u64;
+    let mut next_u64 = || {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        rng
+    };
+    let hex = b"0123456789abcdef";
+
+    let mut json_records = Vec::new();
+    let svcs = ["api-gw", "auth-svc", "billing", "catalog"];
+    let lvls = ["INFO", "WARN", "DEBUG"];
+    for i in 0..400u64 {
+        let r = next_u64();
+        let mut req = [0u8; 16];
+        for (k, slot) in req.iter_mut().enumerate() {
+            *slot = hex[((r >> ((k % 16) * 4)) & 0xf) as usize];
+        }
+        let s = format!(
+            "{{\"ts\":{},\"lvl\":\"{}\",\"svc\":\"{}\",\"req\":\"{}\",\"uid\":{:06},\"ms\":{:03},\"ok\":{}}}\n",
+            1733770000 + i,
+            lvls[(r as usize) % lvls.len()],
+            svcs[((r >> 8) as usize) % svcs.len()],
+            std::str::from_utf8(&req).unwrap(),
+            (r >> 16) % 999_999,
+            (r >> 36) % 500,
+            if r & 7 == 0 { "false" } else { "true" }
+        );
+        json_records.extend_from_slice(s.as_bytes());
+    }
+
+    let mut mixed_binary = Vec::new();
+    for i in 0..800u64 {
+        mixed_binary.extend_from_slice(b"REC:");
+        mixed_binary.extend_from_slice(&(i as u16).to_le_bytes());
+        mixed_binary.extend_from_slice(b":       :");
+        for _ in 0..16 {
+            mixed_binary.push((next_u64() & 0xff) as u8);
+        }
+        mixed_binary.extend_from_slice(b":END        \n");
+    }
+
+    // Structured JSON records use inline Huffman literals and roundtrip cleanly.
+    let mut json_archive = Vec::new();
+    crate::encode(
+        &json_records[..],
+        &mut json_archive,
+        EncodeOptions {
+            mode: Mode::Dense,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(json_archive[16], 1);
+    assert_eq!(json_archive[32], 2, "expected inline Huffman literals on JSON records");
+    assert!(json_archive.len() * 4 < json_records.len());
+    dense_roundtrip(&json_records, None, 19);
+    dense_roundtrip(&mixed_binary, None, 19);
+
+    // Dictionary-backed record text exercises shared dictionary Huffman literals (enc == 3).
+    const V: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/conformance/v9/valid/");
+    let dict_text = Dictionary::from_bytes(&std::fs::read(format!("{V}dict_text.zxd")).unwrap()).unwrap();
+    let sample = std::fs::read(format!("{V}dict_seekable_l7.expected")).unwrap();
+    let mut dict_archive = Vec::new();
+    crate::encode(
+        &sample[..],
+        &mut dict_archive,
+        EncodeOptions {
+            mode: Mode::Dense,
+            dictionary: Some(&dict_text),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(dict_archive[16], 1);
+    assert_eq!(dict_archive[32], 3, "expected dictionary Huffman literals");
+    dense_roundtrip(&sample, Some(&dict_text), 19);
 }

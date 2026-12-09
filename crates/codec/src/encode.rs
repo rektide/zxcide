@@ -198,7 +198,9 @@ impl BlockEncoder {
                     && prefix >= MIN_SEED_DICTIONARY
                     && should_seed(d.dense_seed.get().is_some(), &d.dense_uses, index)
             });
-            self.dense_match.parse(input, prefix, seed, &mut self.matches);
+            let dict_lengths = dict.and_then(|d| d.tree.as_ref()).map(crate::entropy::Tree::lengths);
+            self.dense_match
+                .parse(input, prefix, seed, dict_lengths, &mut self.matches);
         } else {
             // Keep the single-slot parser and its shared dictionary snapshot
             // for the cheaper modes.
