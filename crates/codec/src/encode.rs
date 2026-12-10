@@ -11,6 +11,13 @@ const MAX_SEEDED_DENSE_BLOCK_LOG: u8 = 16;
 const FIRST_SEEDED_INDEX: u64 = 16;
 const MIN_MATCH: usize = 5;
 const INLINE_MATCH_MAX: usize = 19;
+// Cap the inline piece count emitted for any single split match. Very long or
+// small-distance matches would otherwise fan out into dozens of tokens and
+// offsets, hurting decode throughput. Mode::Dense Huffman-codes the token
+// stream, so each extra piece also adds an entropy decode and uses a tighter
+// cap than raw-token Mode::Split.
+const MAX_SPLIT_PIECES: usize = 4;
+const MAX_DENSE_SPLIT_PIECES: usize = 2;
 
 #[cfg(test)]
 mod tests;
@@ -161,7 +168,7 @@ fn varint_len(n: usize) -> usize {
     }
 }
 
-fn split_plan(m: Match) -> Option<(usize, usize)> {
+fn split_plan(m: Match, max_pieces: usize) -> Option<(usize, usize)> {
     if m.len <= INLINE_MATCH_MAX {
         return None;
     }
@@ -171,7 +178,7 @@ fn split_plan(m: Match) -> Option<(usize, usize)> {
     }
     let cap = dist.min(INLINE_MATCH_MAX);
     let pieces = m.len.div_ceil(cap);
-    if pieces * MIN_MATCH > m.len {
+    if pieces > max_pieces || pieces * MIN_MATCH > m.len {
         return None;
     }
     Some((cap, pieces))
@@ -391,10 +398,15 @@ impl BlockEncoder {
             return;
         }
         let off_width = if narrow { 1 } else { 2 };
+        let max_pieces = if matches!(opt.mode, Mode::Dense) {
+            MAX_DENSE_SPLIT_PIECES
+        } else {
+            MAX_SPLIT_PIECES
+        };
         self.split_order.clear();
         let mut total_cost = 0usize;
         for (idx, &m) in self.matches.iter().enumerate() {
-            if let Some((_, pieces)) = split_plan(m) {
+            if let Some((_, pieces)) = split_plan(m, max_pieces) {
                 let extra_pieces = pieces - 1;
                 let cost = (extra_pieces * (1 + off_width)).saturating_sub(varint_len(m.len - 20));
                 total_cost = total_cost.saturating_add(cost);
@@ -407,7 +419,7 @@ impl BlockEncoder {
         self.split_matches.clear();
         if total_cost <= budget {
             for &m in &self.matches {
-                if let Some((cap, pieces)) = split_plan(m) {
+                if let Some((cap, pieces)) = split_plan(m, max_pieces) {
                     push_split_match(&mut self.split_matches, m, cap, pieces);
                 } else {
                     self.split_matches.push(m);
@@ -432,7 +444,7 @@ impl BlockEncoder {
             }
             for (idx, &m) in self.matches.iter().enumerate() {
                 if self.split_selected[idx]
-                    && let Some((cap, pieces)) = split_plan(m)
+                    && let Some((cap, pieces)) = split_plan(m, max_pieces)
                 {
                     push_split_match(&mut self.split_matches, m, cap, pieces);
                 } else {

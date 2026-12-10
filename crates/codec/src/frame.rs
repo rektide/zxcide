@@ -27,16 +27,19 @@ pub struct EncodeOptions<'a> {
     pub seekable: bool,
     /// Dictionary referenced by the frame, matched by ID on decode.
     pub dictionary: Option<&'a Dictionary>,
-    /// Optional SPL block-growth budget (`1..=100` percent) for splitting long
-    /// matches (`len >= 20`) into `<= 19`-byte inline chains for faster
-    /// decoding.
+    /// Optional SPL block-growth budget (`1..=100` percent) for splitting
+    /// medium-length matches (`len >= 20`) into `<= 19`-byte inline chains for
+    /// faster decoding.
     ///
     /// - `None` (default): preserve normal match lengths.
     /// - `Some(pct)` (`1..=100`): permit up to `pct`% compressed block-payload
     ///   growth (still falling back to RAW if the unsplit block does not
-    ///   compress, and never exceeding `plain.len() - 1`). Ignored for
-    ///   [`Mode::Packed`], which already encodes match lengths up to 260
-    ///   inline.
+    ///   compress, and never exceeding `plain.len() - 1`). Matches that would
+    ///   require more than the per-match piece cap (4 inline pieces in
+    ///   [`Mode::Split`], 2 in [`Mode::Dense`] where tokens are entropy-coded)
+    ///   are left unsplit so token and offset inflation does not slow decoding.
+    ///   Ignored for [`Mode::Packed`], which already encodes match lengths up
+    ///   to 260 inline.
     ///
     /// Values outside `1..=100` are rejected with [`io::ErrorKind::InvalidInput`]
     /// by [`EncodeFrame::start`] (and therefore [`encode`] and

@@ -719,31 +719,46 @@ fn count_extended_match_tokens(payload: &[u8]) -> (usize, usize) {
 }
 
 #[test]
-fn split_plan_boundary_lengths_and_overlaps() {
-    // Non-overlapping distances: boundary lengths around 19/20/38/39 and long matches.
-    assert!(
-        split_plan(Match {
-            at: 64,
-            len: 19,
-            off: 63
-        })
-        .is_none()
-    );
-    for len in [20usize, 21, 22, 23, 24, 25, 38, 39, 100, 500] {
-        let m = Match { at: 64, len, off: 63 };
-        let (cap, pieces) = split_plan(m).expect("expected split plan");
-        assert_eq!(cap, 19);
-        let mut out = Vec::new();
-        push_split_match(&mut out, m, cap, pieces);
-        assert_eq!(out.len(), pieces);
-        let mut cursor = m.at;
-        for piece in &out {
-            assert_eq!(piece.at, cursor);
-            assert_eq!(piece.off, m.off);
-            assert!((5..=19).contains(&piece.len), "len={len} piece={}", piece.len);
-            cursor += piece.len;
+fn split_plan_boundary_lengths_overlaps_and_piece_caps() {
+    // Non-overlapping distances: verify exact boundaries for both Split (4 pieces, <= 76)
+    // and Dense (2 pieces, <= 38) caps.
+    for max_pieces in [MAX_DENSE_SPLIT_PIECES, MAX_SPLIT_PIECES] {
+        let max_len = max_pieces * INLINE_MATCH_MAX;
+        assert!(
+            split_plan(
+                Match {
+                    at: 64,
+                    len: INLINE_MATCH_MAX,
+                    off: 63
+                },
+                max_pieces
+            )
+            .is_none()
+        );
+        for len in [20usize, 21, 24, 38, 39, 57, 58, 76, 77, 100, 500] {
+            let m = Match { at: 64, len, off: 63 };
+            if len <= max_len {
+                let (cap, pieces) = split_plan(m, max_pieces).expect("expected split plan within cap");
+                assert_eq!(cap, INLINE_MATCH_MAX);
+                assert!(pieces <= max_pieces, "len={len} pieces={pieces} max={max_pieces}");
+                let mut out = Vec::new();
+                push_split_match(&mut out, m, cap, pieces);
+                assert_eq!(out.len(), pieces);
+                let mut cursor = m.at;
+                for piece in &out {
+                    assert_eq!(piece.at, cursor);
+                    assert_eq!(piece.off, m.off);
+                    assert!((5..=19).contains(&piece.len), "len={len} piece={}", piece.len);
+                    cursor += piece.len;
+                }
+                assert_eq!(cursor, m.at + m.len);
+            } else {
+                assert!(
+                    split_plan(m, max_pieces).is_none(),
+                    "len={len} must stay unsplit above max_pieces={max_pieces} (max_len={max_len})"
+                );
+            }
         }
-        assert_eq!(cursor, m.at + m.len);
     }
 
     // Overlapping dist 1..=4 must never be split (cannot hit Spl16::batch).
@@ -754,39 +769,84 @@ fn split_plan_boundary_lengths_and_overlaps() {
                 len,
                 off: (dist - 1) as u16,
             };
-            assert!(split_plan(m).is_none(), "dist={dist} len={len}");
+            assert!(split_plan(m, MAX_SPLIT_PIECES).is_none(), "dist={dist} len={len}");
+            assert!(split_plan(m, MAX_DENSE_SPLIT_PIECES).is_none(), "dist={dist} len={len}");
         }
     }
 
-    // Overlapping dist 5..=18: every emitted piece satisfies 5 <= piece.len <= dist,
-    // and unrepresentable cases (dist=5, len%5 != 0) are safely left unsplit.
-    for dist in 5usize..=18 {
-        for len in 20usize..=100 {
-            let m = Match {
+    // Small-distance matches must not explode past the piece cap (e.g. dist=6, len=60
+    // would need 10 pieces and stays unsplit).
+    assert!(
+        split_plan(
+            Match {
                 at: 64,
-                len,
-                off: (dist - 1) as u16,
-            };
-            if let Some((cap, pieces)) = split_plan(m) {
-                assert_eq!(cap, dist);
-                let mut out = Vec::new();
-                push_split_match(&mut out, m, cap, pieces);
-                assert_eq!(out.len(), pieces);
-                let mut cursor = m.at;
-                for piece in &out {
-                    assert_eq!(piece.at, cursor);
-                    assert_eq!(piece.off, m.off);
+                len: 60,
+                off: 5
+            },
+            MAX_SPLIT_PIECES
+        )
+        .is_none(),
+        "small-distance match dist=6 len=60 must not split into 10 pieces"
+    );
+    assert_eq!(
+        split_plan(
+            Match {
+                at: 64,
+                len: 24,
+                off: 5
+            },
+            MAX_SPLIT_PIECES
+        ),
+        Some((6, 4))
+    );
+    assert!(
+        split_plan(
+            Match {
+                at: 64,
+                len: 24,
+                off: 5
+            },
+            MAX_DENSE_SPLIT_PIECES
+        )
+        .is_none(),
+        "dist=6 len=24 needs 4 pieces > MAX_DENSE_SPLIT_PIECES"
+    );
+
+    // Overlapping dist 5..=18: every emitted piece satisfies 5 <= piece.len <= dist
+    // and pieces <= max_pieces; unrepresentable or over-cap lengths stay unsplit.
+    for max_pieces in [MAX_DENSE_SPLIT_PIECES, MAX_SPLIT_PIECES] {
+        for dist in 5usize..=18 {
+            for len in 20usize..=100 {
+                let m = Match {
+                    at: 64,
+                    len,
+                    off: (dist - 1) as u16,
+                };
+                let needed = len.div_ceil(dist);
+                if let Some((cap, pieces)) = split_plan(m, max_pieces) {
+                    assert_eq!(cap, dist);
+                    assert!(pieces <= max_pieces, "dist={dist} len={len} pieces={pieces}");
+                    let mut out = Vec::new();
+                    push_split_match(&mut out, m, cap, pieces);
+                    assert_eq!(out.len(), pieces);
+                    let mut cursor = m.at;
+                    for piece in &out {
+                        assert_eq!(piece.at, cursor);
+                        assert_eq!(piece.off, m.off);
+                        assert!(
+                            (5..=dist).contains(&piece.len),
+                            "dist={dist} len={len} piece={}",
+                            piece.len
+                        );
+                        cursor += piece.len;
+                    }
+                    assert_eq!(cursor, m.at + m.len);
+                } else {
                     assert!(
-                        (5..=dist).contains(&piece.len),
-                        "dist={dist} len={len} piece={}",
-                        piece.len
+                        needed > max_pieces || (dist == 5 && len % 5 != 0),
+                        "unexpected None for dist={dist} len={len} max_pieces={max_pieces}"
                     );
-                    cursor += piece.len;
                 }
-                assert_eq!(cursor, m.at + m.len);
-            } else {
-                assert_eq!(dist, 5, "only dist=5 has unrepresentable lengths >= 20");
-                assert_ne!(len % 5, 0);
             }
         }
     }
@@ -819,25 +879,145 @@ fn split_plan_boundary_lengths_and_overlaps() {
 }
 
 #[test]
+fn favor_decode_speed_leaves_over_cap_matches_unsplit_even_at_100_percent() {
+    // Build incompressible noise followed by a single long non-overlapping match
+    // of length 120 (needs 7 inline pieces > MAX_SPLIT_PIECES) and a second sample
+    // with a 50-byte match (needs 3 pieces: splits in Split, stays unsplit in Dense).
+    let make_single_match = |match_len: usize| {
+        let mut buf = Vec::with_capacity(2048);
+        let mut seed = 0xfeed_face_cafe_beefu64 ^ (match_len as u64);
+        for _ in 0..1600 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            buf.push(seed as u8);
+        }
+        let slice = buf[100..100 + match_len].to_vec();
+        buf.extend_from_slice(&slice);
+        buf
+    };
+
+    let mut enc = BlockEncoder::default();
+
+    // 120-byte match exceeds both Split (4) and Dense (2) piece caps -> byte-identical even at 100%.
+    let over_both = make_single_match(120);
+    for mode in [Mode::Split, Mode::Dense] {
+        let base_opt = EncodeOptions {
+            block_log: 16,
+            mode,
+            favor_decode_speed: None,
+            ..Default::default()
+        };
+        let base = enc.encode(&over_both, base_opt, 0).payload.to_vec();
+        let (_, base_ext) = count_extended_match_tokens(&base);
+        assert!(base_ext > 0, "expected extended match for mode={mode:?}");
+        let fds = enc
+            .encode(
+                &over_both,
+                EncodeOptions {
+                    favor_decode_speed: Some(100),
+                    ..base_opt
+                },
+                0,
+            )
+            .payload
+            .to_vec();
+        assert_eq!(
+            fds, base,
+            "120-byte match must stay unsplit at fds=100% in mode={mode:?}"
+        );
+    }
+
+    // 50-byte repeated matches (3 pieces): split in Mode::Split (<= 4), stay unsplit in Mode::Dense (> 2).
+    let mut mid = Vec::new();
+    let seg50 = b"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN";
+    assert_eq!(seg50.len(), 50);
+    for i in 0..80usize {
+        mid.extend_from_slice(format!("{i:04}:").as_bytes());
+        mid.extend_from_slice(seg50);
+    }
+    let split_base = enc
+        .encode(
+            &mid,
+            EncodeOptions {
+                block_log: 16,
+                mode: Mode::Split,
+                favor_decode_speed: None,
+                ..Default::default()
+            },
+            0,
+        )
+        .payload
+        .to_vec();
+    let split_fds = enc
+        .encode(
+            &mid,
+            EncodeOptions {
+                block_log: 16,
+                mode: Mode::Split,
+                favor_decode_speed: Some(100),
+                ..Default::default()
+            },
+            0,
+        )
+        .payload
+        .to_vec();
+    let (_, split_base_ext) = count_extended_match_tokens(&split_base);
+    let (_, split_fds_ext) = count_extended_match_tokens(&split_fds);
+    assert!(
+        split_fds_ext < split_base_ext,
+        "50-byte matches should split in Mode::Split: base={split_base_ext} fds={split_fds_ext}"
+    );
+
+    let dense_base = enc
+        .encode(
+            &mid,
+            EncodeOptions {
+                block_log: 16,
+                mode: Mode::Dense,
+                favor_decode_speed: None,
+                ..Default::default()
+            },
+            0,
+        )
+        .payload
+        .to_vec();
+    let dense_fds = enc
+        .encode(
+            &mid,
+            EncodeOptions {
+                block_log: 16,
+                mode: Mode::Dense,
+                favor_decode_speed: Some(100),
+                ..Default::default()
+            },
+            0,
+        )
+        .payload
+        .to_vec();
+    assert_eq!(
+        dense_fds, dense_base,
+        "50-byte matches (3 pieces) must stay unsplit in Mode::Dense at fds=100%"
+    );
+}
+
+#[test]
 fn favor_decode_speed_enforces_budget_and_reduces_extended_matches() {
-    // Build compressible data rich in long non-overlapping matches (dist >= 64, len 24..=96).
+    // Build compressible data rich in 24..=36 byte non-overlapping matches (within
+    // both Split and Dense piece caps) plus longer matches above the cap.
     let mut plain = Vec::new();
     let templates = [
-        b"\"service\":\"payments-gateway\",\"region\":\"us-east-1\",\"status\":\"healthy\",\"latency_ms\":012\n"
-            .as_slice(),
-        b"\"service\":\"identity-broker\",\"region\":\"eu-west-1\",\"status\":\"healthy\",\"latency_ms\":034\n"
-            .as_slice(),
-        b"\"service\":\"catalog-indexer\",\"region\":\"ap-south-1\",\"status\":\"warning\",\"latency_ms\":178\n"
-            .as_slice(),
-        b"\"service\":\"checkout-worker\",\"region\":\"us-west-2\",\"status\":\"healthy\",\"latency_ms\":009\n"
-            .as_slice(),
+        b"\"svc\":\"payments-gw\",\"ok\":true\n".as_slice(),
+        b"\"svc\":\"identity-bk\",\"ok\":true\n".as_slice(),
+        b"\"svc\":\"catalog-idx\",\"ok\":false\n".as_slice(),
+        b"\"svc\":\"checkout-wk\",\"ok\":true\n".as_slice(),
     ];
     for i in 0..400usize {
         plain.extend_from_slice(format!("{i:04}:").as_bytes());
         plain.extend_from_slice(templates[i % templates.len()]);
     }
 
-    // Also test a tighter, near-incompressible block with a single long match
+    // Also test a tighter, near-incompressible block with two 32-byte matches
     // where budget is small and plain.len() - 1 cap matters.
     let mut tight = Vec::with_capacity(2048);
     let mut seed = 0xfeed_face_cafe_beefu64;
@@ -847,8 +1027,11 @@ fn favor_decode_speed_enforces_budget_and_reduces_extended_matches() {
         seed ^= seed << 17;
         tight.push(seed as u8);
     }
-    let slice = tight[100..220].to_vec();
-    tight.extend_from_slice(&slice);
+    let slice_a = tight[100..132].to_vec();
+    let slice_b = tight[400..432].to_vec();
+    tight.extend_from_slice(&slice_a);
+    tight.push(0xaa);
+    tight.extend_from_slice(&slice_b);
 
     let mut enc = BlockEncoder::default();
     for mode in [Mode::Split, Mode::Dense] {
