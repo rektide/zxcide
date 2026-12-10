@@ -1,15 +1,21 @@
 # `zxcide` — core ZXC v9 codec
 
-Pure, safe Rust implementation of the [ZXC v9 lossless compression format](https://github.com/hellobertrand/zxc/blob/2992c28e6e1df07feec0cb39678a6d4a9665c6bb/docs/FORMAT.md): one-shot and reusable streaming encode/decode, `.zxd` v2 dictionaries, and optional runtime-dispatched SIMD. The entire crate is `#![forbid(unsafe_code)]` and needs no `libzxc` or C compiler.
+[![Crates.io](https://img.shields.io/crates/v/zxcide.svg)](https://crates.io/crates/zxcide)
+[![Docs.rs](https://docs.rs/zxcide/badge.svg)](https://docs.rs/zxcide)
+[![Codec checks](https://github.com/rektide/zxcide/actions/workflows/check.yml/badge.svg)](https://github.com/rektide/zxcide/actions/workflows/check.yml)
+[![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](https://github.com/rektide/zxcide/blob/main/LICENSE)
+[![unsafe forbidden](https://img.shields.io/badge/unsafe-forbidden-brightgreen.svg)](https://github.com/rektide/zxcide/blob/main/crates/codec/src/lib.rs)
 
-This is the foundation of the [zxcide workspace](../../README.md); every other crate is a consumer:
+Pure, safe Rust implementation of the [ZXC v9 lossless compression format](https://github.com/hellobertrand/zxc/blob/2992c28e6e1df07feec0cb39678a6d4a9665c6bb/docs/FORMAT.md): one-shot and reusable streaming encode/decode, `.zxd` v2 dictionaries, and runtime-dispatched SIMD (`merge-simd`, enabled by default). The entire crate is `#![forbid(unsafe_code)]` and needs no `libzxc` or C compiler.
+
+This is the foundation of the [zxcide workspace](https://github.com/rektide/zxcide); every other crate is a consumer:
 
 | Crate | What it adds |
 | --- | --- |
-| [`zxcide-seek`](../seek/README.md) | Positioned random-access reads over seekable frames |
-| [`zxcide-parallel`](../parallel/README.md) | Bounded, ordered multi-worker pipelines |
-| [`zxcide-cli`](../cli/README.md) | The `zxcide` command-line tool |
-| [`zxcide-component`](../component/README.md) | WebAssembly Component wrapper |
+| [`zxcide-seek`](https://crates.io/crates/zxcide-seek) | Positioned random-access reads over seekable frames |
+| [`zxcide-parallel`](https://crates.io/crates/zxcide-parallel) | Bounded, ordered multi-worker pipelines |
+| [`zxcide-cli`](https://crates.io/crates/zxcide-cli) | The `zxcide` command-line tool |
+| [`zxcide-component`](https://github.com/rektide/zxcide/blob/main/crates/component/README.md) | WebAssembly Component wrapper |
 
 ## Wire compatibility
 
@@ -103,7 +109,7 @@ fn main() -> io::Result<()> {
 | [`stream`] | Frame I/O shared by the serial codec and the parallel driver |
 | [`wire`] | Public format constants and frame/block header types |
 
-The block layer sees only bounded slices and a dictionary — no I/O or CLI policy — which is what lets [`zxcide-seek`](../seek/README.md) and [`zxcide-parallel`](../parallel/README.md) schedule work without duplicating codec logic.
+The block layer sees only bounded slices and a dictionary — no I/O or CLI policy — which is what lets [`zxcide-seek`](https://crates.io/crates/zxcide-seek) and [`zxcide-parallel`](https://crates.io/crates/zxcide-parallel) schedule work without duplicating codec logic.
 
 [`encode`]: https://docs.rs/zxcide/*/zxcide/fn.encode.html
 [`decode`]: https://docs.rs/zxcide/*/zxcide/fn.decode.html
@@ -121,13 +127,38 @@ The block layer sees only bounded slices and a dictionary — no I/O or CLI poli
 [`stream`]: https://docs.rs/zxcide/*/zxcide/stream/index.html
 [`wire`]: https://docs.rs/zxcide/*/zxcide/wire/index.html
 
+## Performance
+
+Direct paired CLI decode measurements on identical fixed upstream C7 Silesia archives (Ryzen 7 5800X, portable Release Rust with `merge-simd` vs native Release C `5719a96f`, two randomized 24-pair series, medians `S1 / S2`, plaintext GB/s, checksums on):
+
+```mermaid
+xychart-beta
+    title "Silesia C7 Decode Throughput (GB/s, S1 medians: 1st bar zxcide, 2nd bar Pinned C)"
+    x-axis ["single 1T", "mozilla 1T", "sao 1T", "concat 8T", "single 8T"]
+    y-axis "Plaintext GB/s" 0 --> 10
+    bar [1.79, 1.58, 0.89, 5.96, 8.78]
+    bar [1.81, 1.45, 0.76, 5.60, 9.46]
+```
+
+| Fixed C7 input | Workers | `zxcide` (GB/s) | Pinned C (GB/s) | Notes |
+| --- | ---: | ---: | ---: | --- |
+| `single` (one 212 MB frame) | 1 | `1.79 / 1.80` | `1.81 / 1.80` | Pinned to 1 core; no resolved difference |
+| `single` (one 212 MB frame) | 8 | `8.78 / 8.31` | `9.46 / 8.70` | Rust −7.5% / −2.9% wall; +18–20% CPU/GB |
+| `concat` (12 frames, 212 MB) | 8 | `5.96 / 7.63` | `5.60 / 8.10` | No repeatable wall winner; Rust +10–15% CPU/GB |
+| `mozilla` | 1 | `1.58 / 1.55` | `1.45 / 1.35` | Rust +7.8% / +7.7% |
+| `sao` | 1 | `0.89 / 0.90` | `0.76 / 0.75` | Rust +18.1% / +19.4% |
+
+See the [decode-throughput handoff](https://github.com/rektide/zxcide/blob/main/design/decode-throughput/handoff0.sol.md) and [profiling guide](https://github.com/rektide/zxcide/blob/main/doc/profiling/README.md) for methodology and local reproduction commands.
+
 ## Cargo features
 
 | Feature | Default | Purpose |
 | --- | :---: | --- |
-| `merge-simd` | off *(on in `zxcide-cli`)* | Runtime-dispatched SIMD via `fearless_simd`: x86-64 SSE4.2/AVX2, ARM64 NEON, Wasm SIMD128, with bounded portable scalar fallbacks |
-| `tracy` | off | On-demand localhost [Tracy](../../doc/profiling/README.md#capture-phases) zones; omits `tracy-client` entirely when disabled |
-| `ledger` | off | Byte-movement probe counters for [ledger profiling](../../doc/profiling/README.md) |
+| `merge-simd` | **on** | Runtime-dispatched SIMD via `fearless_simd`: x86-64 SSE4.2/AVX2, ARM64 NEON, Wasm SIMD128, with bounded portable scalar fallbacks |
+| `tracy` | off | On-demand localhost [Tracy](https://github.com/rektide/zxcide/blob/main/doc/profiling/README.md#capture-phases) zones; omits `tracy-client` entirely when disabled |
+| `ledger` | off | Internal byte-movement probe counters for [ledger profiling](https://github.com/rektide/zxcide/blob/main/doc/profiling/README.md) |
+
+Disable default features (`default-features = false`) to build the pure scalar codec with no SIMD dependency.
 
 ## Testing and benchmarks
 
@@ -136,13 +167,13 @@ cargo nextest run -p zxcide --locked   # unit, streaming, and conformance tests
 cargo bench -p zxcide                 # Criterion: codec, pivco_merge
 ```
 
-Conformance testing decodes the vendored [upstream v9 corpus](../../tests/conformance/v9) — 18 valid archives against reference plaintext plus 35 invalid fixtures — without any C toolchain. For cross-checks against the pinned C implementation, see [`cargo xtask interop`](../../xtask/README.md) in the workspace root.
+In the repository workspace, conformance testing decodes the vendored [upstream v9 corpus](https://github.com/rektide/zxcide/tree/main/tests/conformance/v9) — 18 valid archives against reference plaintext plus 35 invalid fixtures — without any C toolchain. For cross-checks against the pinned C implementation, see [`cargo xtask interop`](https://github.com/rektide/zxcide/blob/main/xtask/README.md) in the workspace root.
 
 ## Further reading
 
-- [Architecture and decisions](../../doc/architecture/README.md) — compatibility target, crate boundaries, streaming contract
-- [Workspace README](../../README.md) — the full workspace tour
+- [Architecture and decisions](https://github.com/rektide/zxcide/blob/main/doc/architecture/README.md) — compatibility target, crate boundaries, streaming contract
+- [Workspace README](https://github.com/rektide/zxcide) — the full workspace tour
 
 ## License
 
-[BSD-3-Clause](../../LICENSE), matching upstream [hellobertrand/zxc](https://github.com/hellobertrand/zxc).
+[BSD-3-Clause](https://github.com/rektide/zxcide/blob/main/LICENSE), matching upstream [hellobertrand/zxc](https://github.com/hellobertrand/zxc).

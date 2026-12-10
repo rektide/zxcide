@@ -634,25 +634,6 @@ fn dense_record_like_data_roundtrips_with_and_without_dictionary() {
     assert!(json_archive.len() * 4 < json_records.len());
     dense_roundtrip(&json_records, None, 19);
     dense_roundtrip(&mixed_binary, None, 19);
-
-    // Dictionary-backed record text exercises shared dictionary Huffman literals (enc == 3).
-    const V: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/conformance/v9/valid/");
-    let dict_text = Dictionary::from_bytes(&std::fs::read(format!("{V}dict_text.zxd")).unwrap()).unwrap();
-    let sample = std::fs::read(format!("{V}dict_seekable_l7.expected")).unwrap();
-    let mut dict_archive = Vec::new();
-    crate::encode(
-        &sample[..],
-        &mut dict_archive,
-        EncodeOptions {
-            mode: Mode::Dense,
-            dictionary: Some(&dict_text),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    assert_eq!(dict_archive[16], 1);
-    assert_eq!(dict_archive[32], 3, "expected dictionary Huffman literals");
-    dense_roundtrip(&sample, Some(&dict_text), 19);
 }
 
 #[test]

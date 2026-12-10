@@ -41,6 +41,7 @@ jobs:
       - run: |
           cargo nextest run --locked --workspace
           cargo test --doc --locked --workspace
+          cargo nextest run --locked --no-default-features -p zxcide -p zxcide-seek -p zxcide-parallel -p zxcide-cli
           cargo nextest run --locked --all-features
           cargo test --doc --locked --all-features
       - name: Exercise all benchmark cases once

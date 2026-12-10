@@ -1,20 +1,25 @@
 # `zxcide-cli` — the `zxcide` command
 
+[![Crates.io](https://img.shields.io/crates/v/zxcide-cli.svg)](https://crates.io/crates/zxcide-cli)
+[![Codec checks](https://github.com/rektide/zxcide/actions/workflows/check.yml/badge.svg)](https://github.com/rektide/zxcide/actions/workflows/check.yml)
+[![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](https://github.com/rektide/zxcide/blob/main/LICENSE)
+
 Compress, verify, inspect, and extract from [ZXC v9](https://github.com/hellobertrand/zxc/blob/2992c28e6e1df07feec0cb39678a6d4a9665c6bb/docs/FORMAT.md) archives: stream over pipes, run a bounded parallel pipeline, and read indexed byte ranges without decompressing everything.
 
-This is the front end of the [zxcide workspace](../../README.md). The package is named `zxcide-cli`; the command it installs is `zxcide`.
+This is the front end of the [zxcide workspace](https://github.com/rektide/zxcide). The package is named `zxcide-cli`; the command it installs is `zxcide`.
 
 ## Install
 
-From a checkout:
+From crates.io:
+
+```sh
+cargo install zxcide-cli
+```
+
+From a local checkout or GitHub:
 
 ```sh
 cargo install --path crates/cli
-```
-
-Or directly from GitHub:
-
-```sh
 cargo install --git https://github.com/rektide/zxcide zxcide-cli
 ```
 
@@ -148,22 +153,22 @@ Each backend can also be enabled individually (`--features flume`, and so on).
 | --- | :---: | --- |
 | `merge-simd` | **on** | Runtime-dispatched SIMD (x86-64 SSE4.2/AVX2, ARM64 NEON) with safe scalar fallbacks |
 | `transports` | off | Enables the `flume`, `kanal`, `crossfire`, and `rayon` parallel backends |
-| `tracy` | off | On-demand localhost [Tracy](../../doc/profiling/README.md#capture-phases) zones; adds `--wait-for-tracy` |
+| `tracy` | off | On-demand localhost [Tracy](https://github.com/rektide/zxcide/blob/main/doc/profiling/README.md#capture-phases) zones; adds `--wait-for-tracy` |
 
-Build with `--no-default-features` to force the scalar codec. For Wasm embedding, the same codec ships as a Component Model interface — see [`zxcide-component`](../component/README.md); for library use, see [`zxcide`](../codec/README.md), [`zxcide-seek`](../seek/README.md), and [`zxcide-parallel`](../parallel/README.md).
+Build with `--no-default-features` to force the scalar codec. For Wasm embedding, the same codec ships as a Component Model interface — see [`zxcide-component`](https://github.com/rektide/zxcide/blob/main/crates/component/README.md); for library use, see [`zxcide`](https://crates.io/crates/zxcide), [`zxcide-seek`](https://crates.io/crates/zxcide-seek), and [`zxcide-parallel`](https://crates.io/crates/zxcide-parallel).
 
 ## Compatibility
 
 - The decoder accepts archives from upstream `zxc` levels 1–7, including dictionaries, seek tables, and concatenated frames.
 - The Rust encoder modes are independent policies, **not** replicas of upstream level numbers — expect different (usually larger) archives than C at the same level, with identical decoded output.
-- Reference pinned to [hellobertrand/zxc@`2992c28`](https://github.com/hellobertrand/zxc/tree/2992c28e6e1df07feec0cb39678a6d4a9665c6bb); compatibility is cross-checked in CI by the [interop gate](../../xtask/README.md#the-interop-gate).
+- Reference pinned to [hellobertrand/zxc@`2992c28`](https://github.com/hellobertrand/zxc/tree/2992c28e6e1df07feec0cb39678a6d4a9665c6bb); compatibility is cross-checked in CI by the [interop gate](https://github.com/rektide/zxcide/blob/main/xtask/README.md#the-interop-gate).
 
 ## Further reading
 
-- [Workspace README](../../README.md) — the full tour: libraries, component, benchmarks
-- [Architecture and decisions](../../doc/architecture/README.md) — crate boundaries and the streaming contract
-- [Profiling guide](../../doc/profiling/README.md) — reproducing the performance numbers
+- [Workspace README](https://github.com/rektide/zxcide) — the full tour: libraries, component, benchmarks
+- [Architecture and decisions](https://github.com/rektide/zxcide/blob/main/doc/architecture/README.md) — crate boundaries and the streaming contract
+- [Profiling guide](https://github.com/rektide/zxcide/blob/main/doc/profiling/README.md) — reproducing the performance numbers
 
 ## License
 
-[BSD-3-Clause](../../LICENSE), matching upstream [hellobertrand/zxc](https://github.com/hellobertrand/zxc).
+[BSD-3-Clause](https://github.com/rektide/zxcide/blob/main/LICENSE), matching upstream [hellobertrand/zxc](https://github.com/hellobertrand/zxc).

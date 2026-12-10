@@ -2,16 +2,24 @@
 name = "zxcide-seek"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
 description = "O(1) random access into seekable ZXC v9 archives over any ReadAt source, without decoding untouched blocks."
 keywords = ["compression", "zxc", "random-access", "seek"]
 categories = ["compression", "encoding"]
+exclude = ["tests/archive.rs"]
 
 [features]
+default = ["merge-simd"]
+merge-simd = ["zxcide/merge-simd"]
 tracy = ["zxcide/tracy", "dep:tracy-client"]
 
 [dependencies]
 tracy-client = { workspace = true, optional = true }
-zxcide = { workspace = true }
+zxcide = { workspace = true, default-features = false }
+
+[package.metadata.docs.rs]
+features = ["merge-simd"]
+rustdoc-args = ["--cfg", "docsrs"]

@@ -1,6 +1,12 @@
 # `zxcide-parallel` — bounded, ordered parallel streaming
 
-Runs the core [`zxcide`](../codec/README.md) codec on a worker pool while stream I/O stays on the caller's thread: only independent data blocks are sent to workers. Output is **byte-identical to the serial codec** regardless of worker count, slot count, or transport — parallel compression reuses the serial codec's match choices, so nothing about the archive changes.
+[![Crates.io](https://img.shields.io/crates/v/zxcide-parallel.svg)](https://crates.io/crates/zxcide-parallel)
+[![Docs.rs](https://docs.rs/zxcide-parallel/badge.svg)](https://docs.rs/zxcide-parallel)
+[![Codec checks](https://github.com/rektide/zxcide/actions/workflows/check.yml/badge.svg)](https://github.com/rektide/zxcide/actions/workflows/check.yml)
+[![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](https://github.com/rektide/zxcide/blob/main/LICENSE)
+[![unsafe forbidden](https://img.shields.io/badge/unsafe-forbidden-brightgreen.svg)](https://github.com/rektide/zxcide/blob/main/crates/parallel/src/lib.rs)
+
+Runs the core [`zxcide`](https://crates.io/crates/zxcide) codec on a worker pool while stream I/O stays on the caller's thread: only independent data blocks are sent to workers. Output is **byte-identical to the serial codec** regardless of worker count, slot count, or transport — parallel compression reuses the serial codec's match choices, so nothing about the archive changes.
 
 Also `#![forbid(unsafe_code)]`.
 
@@ -51,18 +57,19 @@ fn main() -> io::Result<()> {
 ## Error semantics
 
 - A worker panic is caught and surfaces as an `io::Error` in the result stream — the coordinator never waits on a missing sequence number while other workers idle.
-- An error stops the operation. As with the serial codec, a stream sink may already hold verified blocks when a later frame footer fails; a named file output published by the CLI is never left half-written (see [`zxcide-cli`](../cli/README.md#streams-files-and-atomic-output)).
+- An error stops the operation. As with the serial codec, a stream sink may already hold verified blocks when a later frame footer fails; a named file output published by the CLI is never left half-written (see [`zxcide-cli`](https://github.com/rektide/zxcide/blob/main/crates/cli/README.md#streams-files-and-atomic-output)).
 
 ## Cargo features
 
 | Feature | Default | Purpose |
 | --- | :---: | --- |
-| *(none)* | Crossbeam | `crossbeam-channel` transport is always built |
+| `merge-simd` | **on** | Forwards `zxcide/merge-simd` for runtime-dispatched SIMD decoding |
+| *(built-in)* | Crossbeam | `crossbeam-channel` transport is always available |
 | `flume` / `kanal` / `crossfire` / `rayon` | off | Alternative transports; the CLI's `transports` feature enables all four |
-| `tracy` | off | On-demand localhost [Tracy](../../doc/profiling/README.md#capture-phases) zones |
-| `ledger` | off | Byte-movement probe counters via `zxcide/ledger` |
+| `tracy` | off | On-demand localhost [Tracy](https://github.com/rektide/zxcide/blob/main/doc/profiling/README.md#capture-phases) zones |
+| `ledger` | off | Internal byte-movement probe counters via `zxcide/ledger` |
 
-All transports produce identical archive bytes; they exist to trade throughput, dependency footprint, and scheduling behavior under load.
+Disable default features (`default-features = false`) for a pure scalar codec build. All transports produce identical archive bytes; they exist to trade throughput, dependency footprint, and scheduling behavior under load.
 
 ## Testing and benchmarks
 
@@ -72,13 +79,13 @@ cargo bench -p zxcide-parallel                  # Criterion: transports, ledger
 cargo xtask interop --parallel-backend flume     # cross-check a backend against C
 ```
 
-The [parallel transport design](../../doc/architecture/parallel-transports.md) records the bounded-slot scheduling rationale and the backend evaluation; [transport benchmarks](../../doc/profiling/README.md#compare-parallel-transports) shows the measurement recipe.
+The [parallel transport design](https://github.com/rektide/zxcide/blob/main/doc/architecture/parallel-transports.md) records the bounded-slot scheduling rationale and the backend evaluation; [transport benchmarks](https://github.com/rektide/zxcide/blob/main/doc/profiling/README.md#compare-parallel-transports) shows the measurement recipe.
 
 ## Further reading
 
-- [Workspace README](../../README.md#parallel-streaming) — parallelism from the CLI's perspective
-- [`zxcide`](../codec/README.md) — the serial codec whose choices are reused
+- [Workspace README](https://github.com/rektide/zxcide#parallel-streaming) — parallelism from the CLI's perspective
+- [`zxcide`](https://crates.io/crates/zxcide) — the serial codec whose choices are reused
 
 ## License
 
-[BSD-3-Clause](../../LICENSE), matching upstream [hellobertrand/zxc](https://github.com/hellobertrand/zxc).
+[BSD-3-Clause](https://github.com/rektide/zxcide/blob/main/LICENSE), matching upstream [hellobertrand/zxc](https://github.com/hellobertrand/zxc).

@@ -2,12 +2,14 @@
 name = "zxcide-cli"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
 description = "Command-line codec for the ZXC v9 lossless compression format: encode, decode, test, info, and range extraction."
 keywords = ["compression", "zxc", "cli", "encode", "decode"]
 categories = ["compression", "command-line-utilities"]
+exclude = ["tests/ranges.rs", "tests/threads.rs"]
 
 [[bin]]
 name = "zxcide"
@@ -15,7 +17,7 @@ path = "src/main.rs"
 
 [features]
 default = ["merge-simd"]
-merge-simd = ["zxcide/merge-simd"]
+merge-simd = ["zxcide/merge-simd", "zxcide-seek/merge-simd", "zxcide-parallel/merge-simd"]
 tracy = ["zxcide/tracy", "zxcide-seek/tracy", "zxcide-parallel/tracy", "dep:tracy-client"]
 flume = ["zxcide-parallel/flume"]
 kanal = ["zxcide-parallel/kanal"]
@@ -27,6 +29,6 @@ transports = ["flume", "kanal", "crossfire", "rayon"]
 clap = { version = "4", features = ["derive"] }
 tempfile = "3"
 tracy-client = { workspace = true, optional = true }
-zxcide = { workspace = true }
-zxcide-seek = { workspace = true }
-zxcide-parallel = { workspace = true }
+zxcide = { workspace = true, default-features = false }
+zxcide-seek = { workspace = true, default-features = false }
+zxcide-parallel = { workspace = true, default-features = false }

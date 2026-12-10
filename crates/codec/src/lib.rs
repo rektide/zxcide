@@ -24,10 +24,12 @@
 #![forbid(unsafe_code)]
 
 #[cfg(feature = "ledger")]
+#[doc(hidden)]
 pub mod ledger;
 
 /// Include a diagnostic block only in a ledger build (including downstream probes).
 #[cfg(feature = "ledger")]
+#[doc(hidden)]
 #[macro_export]
 macro_rules! probe {
     ($body:block) => {{
@@ -36,6 +38,7 @@ macro_rules! probe {
     }};
 }
 #[cfg(not(feature = "ledger"))]
+#[doc(hidden)]
 #[macro_export]
 /// Include nothing: the probe only contributes diagnostics in ledger builds.
 macro_rules! probe {
@@ -51,6 +54,7 @@ macro_rules! zone {
 
 mod block;
 /// Diagnostic wrapper for the block input/body buffers, including positioned reads.
+#[doc(hidden)]
 #[macro_export]
 #[cfg(feature = "ledger")]
 macro_rules! resize_zero {
@@ -68,6 +72,7 @@ macro_rules! resize_zero {
     }};
 }
 #[cfg(not(feature = "ledger"))]
+#[doc(hidden)]
 #[macro_export]
 /// Plain `resize`: diagnostics apply only in ledger builds.
 macro_rules! resize_zero {

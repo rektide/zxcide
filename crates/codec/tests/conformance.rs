@@ -1,5 +1,5 @@
 use std::{fs, io, path::Path};
-use zxcide::{DecodeOptions, Dictionary, decode};
+use zxcide::{DecodeOptions, Dictionary, EncodeOptions, Mode, decode, encode};
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/conformance/v9");
 
@@ -50,4 +50,35 @@ fn reference_rejections() {
         count += 1;
     }
     assert_eq!(count, 35);
+}
+
+#[test]
+fn dense_uses_dictionary_huffman_literals() {
+    let valid = Path::new(ROOT).join("valid");
+    let dict_text = Dictionary::from_bytes(&fs::read(valid.join("dict_text.zxd")).unwrap()).unwrap();
+    let sample = fs::read(valid.join("dict_seekable_l7.expected")).unwrap();
+    let mut dict_archive = Vec::new();
+    encode(
+        &sample[..],
+        &mut dict_archive,
+        EncodeOptions {
+            mode: Mode::Dense,
+            dictionary: Some(&dict_text),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(dict_archive[16], 1);
+    assert_eq!(dict_archive[32], 3, "expected dictionary Huffman literals");
+    let mut decoded = Vec::new();
+    decode(
+        &dict_archive[..],
+        &mut decoded,
+        DecodeOptions {
+            dictionaries: std::slice::from_ref(&dict_text),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(decoded, sample);
 }

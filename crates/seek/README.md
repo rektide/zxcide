@@ -1,8 +1,14 @@
 # `zxcide-seek` — positioned random-access reads
 
+[![Crates.io](https://img.shields.io/crates/v/zxcide-seek.svg)](https://crates.io/crates/zxcide-seek)
+[![Docs.rs](https://docs.rs/zxcide-seek/badge.svg)](https://docs.rs/zxcide-seek)
+[![Codec checks](https://github.com/rektide/zxcide/actions/workflows/check.yml/badge.svg)](https://github.com/rektide/zxcide/actions/workflows/check.yml)
+[![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](https://github.com/rektide/zxcide/blob/main/LICENSE)
+[![unsafe forbidden](https://img.shields.io/badge/unsafe-forbidden-brightgreen.svg)](https://github.com/rektide/zxcide/blob/main/crates/seek/src/lib.rs)
+
 O(1) random access into ZXC v9 archives: [`Archive`](https://docs.rs/zxcide-seek/*/zxcide_seek/struct.Archive.html) indexes frame headers and seek tables once, then extracts arbitrary plaintext byte ranges across concatenated frames **without decoding untouched blocks**.
 
-Built on the core [`zxcide`](../codec/README.md) codec; also `#![forbid(unsafe_code)]`.
+Built on the core [`zxcide`](https://crates.io/crates/zxcide) codec; also `#![forbid(unsafe_code)]`.
 
 ## Requirements
 
@@ -52,20 +58,29 @@ for (index, frame) in archive.frames().iter().enumerate() {
 - **Dictionaries resolve by ID, per frame.** Pass every needed dictionary in the `dictionaries` slice; ID zero is a valid ID, so presence — not truthiness — selects a dictionary.
 - **Bounds are enforced.** Frame count is capped at 2²⁰ and sizes are checked before allocation.
 
+## Cargo features
+
+| Feature | Default | Purpose |
+| --- | :---: | --- |
+| `merge-simd` | **on** | Forwards `zxcide/merge-simd` for runtime-dispatched SIMD decoding |
+| `tracy` | off | On-demand localhost [Tracy](https://github.com/rektide/zxcide/blob/main/doc/profiling/README.md#capture-phases) zones |
+
+Disable default features (`default-features = false`) for a pure scalar build.
+
 ## Testing
 
 ```sh
 cargo nextest run -p zxcide-seek --locked
 ```
 
-Indexed reads are also exercised end-to-end by the workspace interop gate (`cargo xtask interop`, 72 range-read combinations against freshly generated C archives) and the `indexed` libFuzzer target — see [fuzz](../../fuzz/README.md).
+Indexed reads are also exercised end-to-end by the workspace interop gate (`cargo xtask interop`, 72 range-read combinations against freshly generated C archives) and the `indexed` libFuzzer target — see [fuzz](https://github.com/rektide/zxcide/blob/main/fuzz/README.md).
 
 ## Further reading
 
-- [Indexed execution design](../../doc/architecture/indexed-execution.md) — the `Archive` API contract and bounded parallel range plans
-- [`zxcide-parallel`](../parallel/README.md) — the streaming counterpart for whole-archive work
-- [`zxcide-cli`](../cli/README.md) — the `zxcide range` and `zxcide info` commands
+- [Indexed execution design](https://github.com/rektide/zxcide/blob/main/doc/architecture/indexed-execution.md) — the `Archive` API contract and bounded parallel range plans
+- [`zxcide-parallel`](https://crates.io/crates/zxcide-parallel) — the streaming counterpart for whole-archive work
+- [`zxcide-cli`](https://crates.io/crates/zxcide-cli) — the `zxcide range` and `zxcide info` commands
 
 ## License
 
-[BSD-3-Clause](../../LICENSE), matching upstream [hellobertrand/zxc](https://github.com/hellobertrand/zxc).
+[BSD-3-Clause](https://github.com/rektide/zxcide/blob/main/LICENSE), matching upstream [hellobertrand/zxc](https://github.com/hellobertrand/zxc).

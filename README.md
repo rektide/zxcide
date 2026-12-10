@@ -22,10 +22,10 @@ Pinned reference: **[hellobertrand/zxc](https://github.com/hellobertrand/zxc) at
 
 | Crate | Path | Role |
 | --- | --- | --- |
-| `zxcide` | [`crates/codec`](crates/codec) | Core streaming and block-level ZXC v9 encoder/decoder, `.zxd` v2 dictionaries, and optional `merge-simd` acceleration |
+| `zxcide` | [`crates/codec`](crates/codec) | Core streaming and block-level ZXC v9 encoder/decoder, `.zxd` v2 dictionaries, and runtime-dispatched `merge-simd` acceleration |
 | `zxcide-seek` | [`crates/seek`](crates/seek) | Positioned `ReadAt` random-access reader (`Archive`, `FileSource`) for seekable single and concatenated frames |
 | `zxcide-parallel` | [`crates/parallel`](crates/parallel) | Bounded, ordered multi-worker streaming driver (Crossbeam default; optional Flume, Kanal, Crossfire, Rayon) |
-| `zxcide-cli` | [`crates/cli`](crates/cli) | `zxcide` CLI binary (`encode`, `decode`, `test`, `info`, `range`), enabling `merge-simd` by default |
+| `zxcide-cli` | [`crates/cli`](crates/cli) | `zxcide` CLI binary (`encode`, `decode`, `test`, `info`, `range`) |
 | `zxcide-component` | [`crates/component`](crates/component) | WebAssembly Component Model wrapper implementing [`zxcide:codec/buffers@0.1.0`](crates/component/wit/codec.wit) |
 | `xtask` | [`xtask`](xtask) | Dev automation for C interop, benchmarks, component builds, profiling, and fuzz smoke runs |
 
@@ -157,11 +157,11 @@ fn main() -> io::Result<()> {
 
 | Crate | Feature | Default | Purpose |
 | --- | --- | :---: | --- |
-| `zxcide` | `merge-simd` | off *(on in `zxcide-cli`)* | Safe runtime-dispatched SIMD (`fearless_simd`) for PivCo bitmap merge and flat unpack |
+| `zxcide`, `zxcide-seek`, `zxcide-parallel`, `zxcide-cli` | `merge-simd` | **on** | Safe runtime-dispatched SIMD (`fearless_simd`) for PivCo bitmap merge and flat unpack |
 | `zxcide-cli` | `transports` | off | Enables `flume`, `kanal`, `crossfire`, and `rayon` parallel backends (also individually selectable on `zxcide-parallel` / `zxcide-cli`) |
 | `zxcide`, `zxcide-seek`, `zxcide-parallel`, `zxcide-cli` | `tracy` | off | On-demand localhost [Tracy](doc/profiling/README.md#capture-phases) zones (omits `tracy-client` entirely when disabled) |
 
-Build `zxcide-cli` with `--no-default-features` to force the scalar codec without `merge-simd`.
+Build with `--no-default-features` (or `default-features = false` in `Cargo.toml`) to force the pure scalar codec without `merge-simd`.
 
 ## WebAssembly component
 
@@ -195,6 +195,15 @@ Both operations buffer a full job in memory and handle dictionary-free archives.
 Recent decode work (worker/scratch reuse across frames, canonical depth bucketing, x86-64 SSE4.2/AVX2 and ARM64 NEON flat-unpack kernels, and a bounded 32-output AVX2 PivCo bitmap merge) is tracked in the [decode-throughput handoff](design/decode-throughput/handoff0.sol.md) and [landed merge report](doc/profiling/bitmap-merge-landed0.sol.md).
 
 Direct paired CLI decode measurements on identical fixed upstream C7 Silesia archives (Ryzen 7 5800X, portable Release Rust with `merge-simd` vs native Release C `5719a96f`, two randomized 24-pair series, medians `S1 / S2`, plaintext GB/s, checksums on):
+
+```mermaid
+xychart-beta
+    title "Silesia C7 Decode Throughput (GB/s, S1 medians: 1st bar zxcide, 2nd bar Pinned C)"
+    x-axis ["single 1T", "mozilla 1T", "sao 1T", "concat 8T", "single 8T"]
+    y-axis "Plaintext GB/s" 0 --> 10
+    bar [1.79, 1.58, 0.89, 5.96, 8.78]
+    bar [1.81, 1.45, 0.76, 5.60, 9.46]
+```
 
 | Fixed C7 input | Workers | `zxcide` (GB/s) | Pinned C (GB/s) | Notes |
 | --- | ---: | ---: | ---: | --- |

@@ -2,14 +2,18 @@
 name = "zxcide-parallel"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
 description = "Bounded, ordered multi-worker encode and decode pipelines for zxcide, producing byte-identical archives regardless of worker count."
 keywords = ["compression", "zxc", "parallel", "pipeline"]
 categories = ["compression", "concurrency"]
+exclude = ["benches/ledger.rs", "tests/streaming.rs"]
 
 [features]
+default = ["merge-simd"]
+merge-simd = ["zxcide/merge-simd"]
 ledger = ["zxcide/ledger"]
 flume = ["dep:flume"]
 kanal = ["dep:kanal"]
@@ -24,12 +28,16 @@ flume = { version = "0.12", default-features = false, optional = true }
 kanal = { version = "0.1", default-features = false, optional = true }
 rayon = { version = "1.12", optional = true }
 tracy-client = { workspace = true, optional = true }
-zxcide = { workspace = true }
+zxcide = { workspace = true, default-features = false }
 
 [dev-dependencies]
-zxcide-seek = { workspace = true }
+zxcide-seek = { workspace = true, default-features = false }
 tempfile = "3"
 criterion = { version = "0.8", default-features = false }
+
+[package.metadata.docs.rs]
+features = ["merge-simd"]
+rustdoc-args = ["--cfg", "docsrs"]
 
 [[bench]]
 name = "transports"
