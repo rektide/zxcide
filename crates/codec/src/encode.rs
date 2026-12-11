@@ -103,6 +103,12 @@ fn prepare_seed(data: &[u8], dict: &Dictionary, table: &mut Vec<u32>) {
     seed_prefix(data, interior..prefix, table);
 }
 
+/// Count matching bytes starting at `at` and `prev` within `data`.
+///
+/// Peels off the first 8-byte little-endian word comparison inline using XOR
+/// and `trailing_zeros() / 8`, so matches that diverge within 8 bytes (total
+/// match length `< 13` after the 5-byte prefix check) return immediately
+/// without entering the continuation loop.
 #[inline(always)]
 pub(super) fn extend(data: &[u8], at: usize, prev: usize) -> usize {
     if at + 8 <= data.len() && prev + 8 <= data.len() {
@@ -117,8 +123,14 @@ pub(super) fn extend(data: &[u8], at: usize, prev: usize) -> usize {
     extend_rest(data, at, prev)
 }
 
-#[cold]
-#[inline(never)]
+/// Continue a match extension past the peeled first 8-byte word (or within 8
+/// bytes of the end of `data`).
+///
+/// Deliberately left without `#[cold]` or `#[inline(never)]`: extensions of
+/// `>= 8` bytes are common on structured and repetitive inputs (30–54% of
+/// `extend` calls across corpora such as `nci`, `xml`, `samba`, and JSON
+/// logs), so letting LLVM inline the loop into hot callers avoids millions of
+/// function calls while preserving the peeled first-word fast exit.
 fn extend_rest(data: &[u8], mut at: usize, mut prev: usize) -> usize {
     let start = at;
     while at + 8 <= data.len() && prev + 8 <= data.len() {

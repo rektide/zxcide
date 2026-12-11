@@ -17,26 +17,40 @@ pub enum Mode {
 /// Literal and token cost model used by [`Mode::Dense`]'s dynamic-programming parser.
 ///
 /// Ignored for [`Mode::Split`] and [`Mode::Packed`].
+///
+/// # Choosing a Cost Model
+///
+/// - Use [`DensePricing::AdaptiveTokens`] (the default) for the best
+///   compression ratio across heterogeneous workloads—prose, binaries, XML,
+///   JSON logs, and dictionary-backed records.
+/// - Use [`DensePricing::Flat`] when [`Mode::Dense`] encode throughput matters
+///   more than the last fraction of a percent of ratio: it runs a single DP
+///   pass per span with constant literal and sequence costs and skips literal
+///   and token histogram collection.
+/// - Use [`DensePricing::Adaptive`] when you want per-byte literal pricing
+///   (including shared dictionary Huffman lengths) without the per-token
+///   Huffman refinement pass.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum DensePricing {
     /// Constant-cost single-pass DP (`7` bits/literal, `21` bits/sequence).
     ///
-    /// Skips literal histograms and the first-span refinement pass; matches the
-    /// fast baseline [`Mode::Dense`] parser and is often slightly tighter on
-    /// uniform English prose.
+    /// Fastest [`Mode::Dense`] option: skips literal/token histograms and the
+    /// first-span refinement pass.
     Flat,
     /// Data-driven per-byte literal costs with a fixed `21`-bit sequence cost.
     ///
     /// Estimates literal bit prices from block and post-LZ literal frequencies
     /// (plus any shared dictionary Huffman table), improving compression on
-    /// structured records and dictionary-backed inputs.
+    /// skewed-byte or dictionary-backed inputs without modeling token entropy.
     Adaptive,
     /// Joint data-driven per-byte literal costs and per-token `(ll_nib, ml_nib)`
-    /// Huffman costs.
+    /// Huffman costs (default).
     ///
     /// Refines both literal and sequence-token prices from the first span's
     /// post-LZ statistics and updates them cumulatively across subsequent spans,
     /// charging offset width, per-token entropy cost, and varint overflow bits.
+    /// Delivers the best overall compression across prose, binary, and
+    /// structured inputs.
     #[default]
     AdaptiveTokens,
 }
@@ -50,7 +64,11 @@ pub struct EncodeOptions<'a> {
     pub mode: Mode,
     /// Literal and token cost model for [`Mode::Dense`]'s DP parser.
     ///
-    /// Ignored for [`Mode::Split`] and [`Mode::Packed`].
+    /// Defaults to [`DensePricing::AdaptiveTokens`] for the best ratio across
+    /// prose, binaries, and structured records; pick [`DensePricing::Flat`] for
+    /// the fastest single-pass DP or [`DensePricing::Adaptive`] for per-byte
+    /// literal costs with a fixed sequence cost. Ignored for [`Mode::Split`]
+    /// and [`Mode::Packed`].
     pub dense_pricing: DensePricing,
     /// Emit per-block checksums and a frame digest.
     pub checksum: bool,

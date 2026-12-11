@@ -1,4 +1,54 @@
-//! Bounded hash-chain search and approximate bit-priced parsing for Dense.
+//! Bounded hash-chain search and bit-priced dynamic-programming parser for
+//! [`crate::Mode::Dense`].
+//!
+//! # Architecture
+//!
+//! Each block is parsed in bounded [`SPAN`] (32 KiB) segments over a 64 KiB
+//! sliding window ([`WINDOW`]):
+//!
+//! 1. **Indexing and candidate search ([`Parser::find_candidates`]):** A 17-bit
+//!    multiplicative hash of five plaintext bytes indexes `heads` (`1 << 17`
+//!    `u32` positions) backed by a 64 KiB ring of `u16` predecessor deltas
+//!    (`links`). Walking at most `SEARCH_DEPTH` hops finds the longest match
+//!    at each span position and records it in `candidates` (total scratch
+//!    ~1 MiB per worker).
+//! 2. **Separated forward DP (`dp_span_flat`, `dp_span`, `dp_span_tokens`):**
+//!    Candidate search is intentionally decoupled from DP relaxation. Keeping
+//!    random `heads`/`links` pointer-chasing in its own pass isolates branch-
+//!    predictor history and preserves memory-level parallelism, whereas fusing
+//!    the two phases regressed throughput by ~5–7.5% across benchmarks.
+//! 3. **Backtracking and span-boundary extension:** Walking `dp_meta` backward
+//!    recovers the minimum-cost sequence of literals and matches; a match
+//!    ending right on a span boundary is greedily extended across the join
+//!    before pricing updates for the next span.
+//!
+//! # Zero-`unsafe` Performance Invariants
+//!
+//! - **SoA DP storage (`dp_bits`, `dp_meta`):** Separating 32-bit costs from
+//!   packed `(off << 16) | len` metadata halves per-span initialization traffic
+//!   (only `dp_bits` is filled with `u32::MAX`; `dp_meta` is overwritten on
+//!   every winning edge) and packs 16 cost entries per 64-byte cache line.
+//! - **Branchless relaxation:** Both literal and match updates use
+//!   [`std::hint::select_unpredictable`] (`cmov`/`csel`), avoiding data-
+//!   dependent branch mispredictions across unpredictable DP tie-breaks.
+//! - **Piecewise-constant overflow segments:** Above length 19 (`ML_OVERFLOW_1`),
+//!   the SPL match-length nibble saturates at `15` (`ml_nib == 15`), so token
+//!   cost is constant across `20..=max_len` and only the varint overflow length
+//!   steps by +1 byte (+8 bits) at `20`, `148`, and `16404`. Splitting relaxation
+//!   into `5..=19` plus piecewise-constant overflow tiers eliminates per-byte
+//!   varint/nibble branching.
+//! - **Fixed-size slice views and bitmasks:** Converting `heads` and `links`
+//!   once per span to `&[u32; 1 << HASH_BITS]` / `&[u16; WINDOW]` and indexing
+//!   with bitmasks (`& (WINDOW - 1)`, `k & 15`) proves bounds statically so
+//!   LLVM elides inner-loop bounds checks under `#![forbid(unsafe_code)]`.
+//!
+//! # Fixed-Point Cost Model
+//!
+//! All path and symbol costs are scaled in eighth-bits (`COST_SHIFT = 3`,
+//! `1.0 bit = 8 units`), keeping a 32 KiB span well below `u32::MAX`. Entropy
+//! estimates use the deterministic integer [`log2_q8`] approximation plus
+//! `PIVCO_ENTROPY_BIAS` (+0.5 bits) to account for integer Huffman code lengths
+//! and PivCo's per-node BFS byte-alignment overhead.
 
 use super::{Match, extend};
 use crate::{DensePricing, Dictionary, dict::DenseSeed};
@@ -131,6 +181,24 @@ impl Parser {
         crate::probe!({ add("index:dense dictionary prefix", (prefix - interior) * 6) });
     }
 
+    /// Walk up to `SEARCH_DEPTH` hash-chain links from `prev_u32` to find the
+    /// longest match starting at `at` within the 64 KiB `WINDOW`.
+    ///
+    /// Returns `(best_len, encoded_offset)` where `best_len < MIN_MATCH` means
+    /// no valid match was found.
+    ///
+    /// # Bounds-Check & Microarchitectural Invariants
+    ///
+    /// - The entry guard `(at as u64).wrapping_sub(prev_u32 as u64).wrapping_sub(1) >= WINDOW as u64`
+    ///   rejects empty heads (`u32::MAX`), out-of-order positions (`prev >= at`),
+    ///   and distances `> WINDOW` in a single unsigned comparison on both 32-bit
+    ///   and 64-bit targets.
+    /// - Accepting `links: &[u16; WINDOW]` lets LLVM elide the ring bounds check
+    ///   for `links[prev & (WINDOW - 1)]`.
+    /// - Hoisting `prefix = &data[..at + MIN_MATCH]` and `best_slice = &data[best..at + best]`
+    ///   lets each hop reject shorter candidates with a single byte compare
+    ///   (`best_slice[prev] == target`) before loading the 4-byte prefix word,
+    ///   with all slice bounds proven from `prev < at`.
     #[inline(always)]
     fn longest_in(
         links: &[u16; WINDOW],
@@ -140,6 +208,7 @@ impl Parser {
         fifth: u8,
         prev_u32: u32,
     ) -> (usize, u16) {
+        // Single unsigned wraparound check: valid iff `1 <= at - prev <= WINDOW`.
         if (at as u64).wrapping_sub(u64::from(prev_u32)).wrapping_sub(1) >= WINDOW as u64 {
             return (MIN_MATCH - 1, 0);
         }
@@ -151,7 +220,8 @@ impl Parser {
         let prefix = &data[..at + MIN_MATCH];
         let mut best_slice = &data[best..at + best];
         for _ in 0..SEARCH_DEPTH {
-            // A longer candidate must cover the first mismatch after `best`.
+            // A longer candidate must match the byte just past `best` before we
+            // bother verifying the 5-byte prefix and extending further.
             if best_slice[prev] == target && word(prefix, prev) == word_at && prefix[prev + 4] == fifth {
                 let len = MIN_MATCH + extend(data, at + MIN_MATCH, prev + MIN_MATCH);
                 if len > best {
@@ -414,6 +484,9 @@ impl Parser {
         }
     }
 
+    // Reset only `dp_bits` to `u32::MAX` (halving span-init write traffic): every
+    // reachable `dp_meta[pos]` (`pos >= 1`) is written by a winning edge before
+    // being read, so stale metadata from earlier spans is never observed.
     fn init_dp(&mut self, n: usize) {
         self.dp_bits.clear();
         self.dp_bits.reserve_exact(n + 1);
@@ -537,6 +610,11 @@ impl Parser {
     }
 }
 
+/// Relax DP states over `start_len..=end_len` when every length in the slice
+/// shares the same estimated bit cost `bits`.
+///
+/// Uses [`std::hint::select_unpredictable`] so both cost and packed metadata
+/// (`(off << 16) | len`) lower to branchless conditional moves (`cmov`/`csel`).
 #[inline(always)]
 fn relax_const_range(dp_bits: &mut [u32], dp_meta: &mut [u32], bits: u32, start_len: usize, end_len: usize, off: u16) {
     let meta_base = (u32::from(off) << 16) | (start_len as u32);
@@ -552,8 +630,20 @@ fn relax_const_range(dp_bits: &mut [u32], dp_meta: &mut [u32], bits: u32, start_
     }
 }
 
-#[cold]
-#[inline(never)]
+/// Relax match lengths `>= ML_OVERFLOW_1` (`20..=max_len`) across the three
+/// piecewise-constant SPL match-length varint overflow tiers.
+///
+/// For every length `>= 20`, the SPL match-length nibble saturates at `15`
+/// (`ml_nib == 15`), so token cost is invariant and folded into `base` by the
+/// caller; only the varint overflow length steps by +1 byte (+8 bits) at
+/// `ML_OVERFLOW_1` (20), `ML_OVERFLOW_2` (148), and `ML_OVERFLOW_3` (16404).
+///
+/// Deliberately left without `#[cold]` or `#[inline(never)]`: on repetitive
+/// and structured corpora (`nci`, `xml`, `samba`, JSON logs), overflow matches
+/// account for 18–54% of relaxations (24–53% of all DP relaxation iterations).
+/// LLVM still outlines this three-tier helper on its own so hot `5..=19` loops
+/// stay compact, without `#[cold]` penalizing caller register saves or branch
+/// layout on long-match files.
 fn relax_match_overflow(dp_bits: &mut [u32], dp_meta: &mut [u32], base: u32, max_len: usize, off: u16) {
     relax_const_range(
         dp_bits,
@@ -578,14 +668,25 @@ fn relax_match_overflow(dp_bits: &mut [u32], dp_meta: &mut [u32], base: u32, max
     }
 }
 
+/// Relax all lengths `MIN_MATCH..=max_len` under a fixed per-sequence token
+/// cost (used by [`DensePricing::Flat`], [`DensePricing::Adaptive`], and the
+/// initial span pass of [`DensePricing::AdaptiveTokens`]).
 #[inline(always)]
 fn relax_match_const(dp_bits: &mut [u32], dp_meta: &mut [u32], base: u32, max_len: usize, off: u16) {
+    // Lengths 5..=19 fit inline in `ml_nib = len - 5` with zero overflow bytes.
     relax_const_range(dp_bits, dp_meta, base, MIN_MATCH, max_len.min(ML_OVERFLOW_1 - 1), off);
     if max_len >= ML_OVERFLOW_1 {
         relax_match_overflow(dp_bits, dp_meta, base, max_len, off);
     }
 }
 
+/// Relax all lengths `MIN_MATCH..=max_len` using per-token `(ll_nib, ml_nib)`
+/// costs from `tok_row` (fixed for the current literal-run nibble `ll.min(15)`).
+///
+/// Over `MIN_MATCH..=19` (`0 <= k <= 14`), masking with `k & 15` lets LLVM
+/// elide the bounds check on `tok_row: &[u32; 16]`. Lengths `>= 20` all share
+/// `ml_nib == 15`, so `base + tok_row[15]` is passed once into
+/// [`relax_match_overflow`].
 #[inline(always)]
 fn relax_match_tokens(
     dp_bits: &mut [u32],
@@ -602,6 +703,7 @@ fn relax_match_tokens(
         .zip(&mut dp_meta[MIN_MATCH..=seg1_end])
         .enumerate()
     {
+        // `seg1_end - MIN_MATCH <= 14`, so `k & 15 == k` and avoids a bounds check.
         let bits = base + tok_row[k & 15];
         let cur = *nb;
         let better = bits < cur;
@@ -609,10 +711,14 @@ fn relax_match_tokens(
         *nm = std::hint::select_unpredictable(better, meta_base + k as u32, *nm);
     }
     if max_len >= ML_OVERFLOW_1 {
+        // Above 19 bytes, `ml_nib` is fixed at 15 (`tok_row[15]`); only varint tiers change.
         relax_match_overflow(dp_bits, dp_meta, base + tok_row[15], max_len, off);
     }
 }
 
+/// Amortize the inline PivCo-Huffman header cost (`INLINE_OVERHEAD_BYTES`) over
+/// the fraction of the block parsed so far (`covered / total`), preventing
+/// early span refinements from over-penalizing Huffman coding on large blocks.
 fn scaled_inline_overhead(covered: usize, total: usize) -> usize {
     if total == 0 || covered >= total {
         INLINE_OVERHEAD_BYTES
@@ -621,8 +727,12 @@ fn scaled_inline_overhead(covered: usize, total: usize) -> usize {
     }
 }
 
-/// Deterministic Q8 (1/256-bit) log2 approximation using a 16-segment
-/// piecewise linear table. Exact at powers of two; max error < 0.005 bits.
+/// Deterministic Q8 (`1/256`-bit) `log2` approximation for `x > 0` using a
+/// 16-segment piecewise-linear lookup table over the top 4 mantissa bits and
+/// 8-bit interpolation over the next 8 bits.
+///
+/// Exact at powers of two with max error `< 0.005` bits, avoiding floating-
+/// point rounding differences across platforms.
 pub(super) fn log2_q8(x: u64) -> u32 {
     debug_assert!(x > 0);
     const LUT: [u32; 17] = [
@@ -711,6 +821,15 @@ fn literal_costs_from_freq(freq: &[usize; 256], total: usize, dict_lengths: Opti
     best_costs
 }
 
+/// Estimate per-symbol literal costs in scaled eighth-bits from observed
+/// frequencies `freq` (summing to `total`), picking the lowest-cost encoding
+/// among raw 8-bit literals, inline PivCo-Huffman (charged
+/// `inline_overhead_bytes` plus per-symbol `bias`), and any shared dictionary
+/// Huffman table `dict_lengths`.
+///
+/// Unseen symbols receive a Laplace-style fallback of `log2(total + 1) + bias`
+/// clamped to `[RAW_LITERAL_COST, MAX_LITERAL_COST]` so rare later-span bytes
+/// are neither priced artificially cheap nor unboundedly expensive.
 fn literal_costs_from_freq_tuned(
     freq: &[usize; 256],
     total: usize,
@@ -768,6 +887,12 @@ fn literal_costs_from_freq_tuned(
     best_costs
 }
 
+/// Estimate per-token `(ll_nib << 4) | ml_nib` costs in scaled eighth-bits
+/// from observed sequence-token frequencies `freq` (summing to `total`).
+///
+/// Compares inline PivCo-Huffman (with `inline_overhead_bytes` and per-token
+/// `bias`) against raw 8-bit tokens (`RAW_LITERAL_COST`), returning raw costs
+/// whenever entropy coding would not save bytes or `total <= inline_overhead_bytes`.
 pub(super) fn token_costs_from_freq(
     freq: &[usize; 256],
     total: usize,

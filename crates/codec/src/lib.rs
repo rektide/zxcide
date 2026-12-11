@@ -1,5 +1,38 @@
 //! Native, block-bounded ZXC v9 compression and decompression.
 //!
+//! # Modes and Compression Controls
+//!
+//! Each frame encodes independent blocks of `2^block_log` bytes (`4 KiB..=2 MiB`)
+//! using one of three [`Mode`] policies, always falling back to an uncompressed
+//! raw block whenever compression would expand the block:
+//!
+//! - [`Mode::Split`] (default): fast greedy LZ match finder emitting split
+//!   token, offset, and overflow streams.
+//! - [`Mode::Packed`]: fast greedy LZ match finder packing each sequence into a
+//!   fixed-width word (inline match lengths up to 260 bytes).
+//! - [`Mode::Dense`]: bounded hash-chain match finder with bit-priced dynamic
+//!   programming and size-priced RLE / PivCo-Huffman entropy coding. Its cost
+//!   model is controlled by [`EncodeOptions::dense_pricing`] ([`DensePricing`]):
+//!   [`DensePricing::AdaptiveTokens`] (default, highest ratio across prose,
+//!   binary, and structured records), [`DensePricing::Flat`] (fastest
+//!   single-pass DP), or [`DensePricing::Adaptive`] (adaptive literals with a
+//!   fixed sequence cost).
+//!
+//! For SPL frames ([`Mode::Split`] and [`Mode::Dense`]),
+//! [`EncodeOptions::favor_decode_speed`] optionally splits medium-length
+//! matches into short inline chains within a caller-chosen payload growth
+//! budget to accelerate decoding.
+//!
+//! # Safety and Memory Bounds
+//!
+//! This crate enforces `#![forbid(unsafe_code)]`. Hot encoder and decoder loops
+//! achieve bounds-check elimination and branchless updates through fixed-size
+//! array slice views, explicit power-of-two masks, and
+//! [`std::hint::select_unpredictable`] rather than raw pointer arithmetic. All
+//! scratch buffers scale with the configured block size and the 64 KiB LZ
+//! window and are reused across blocks via [`BlockEncoder`], [`Encoder`],
+//! [`BlockDecoder`], and [`Decoder`].
+//!
 //! # Example
 //!
 //! ```
