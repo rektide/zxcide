@@ -1,0 +1,14 @@
+[workspace]
+rolling_version_group = "zxcide"
+features_always_increment_minor = true
+pr_branch_prefix = "rolling-plz-"
+pr_labels = ["release"]
+semver_check = true
+
+[[package]]
+name = "zxcide-component"
+release = false
+
+[[package]]
+name = "xtask"
+release = false
