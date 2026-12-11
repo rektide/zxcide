@@ -11,9 +11,9 @@ license = "BSD-3-Clause"
 repository = "https://github.com/rektide/zxcide"
 
 [workspace.dependencies]
-zxcide = { path = "crates/codec", version = "0.1.0" }
-zxcide-seek = { path = "crates/seek", version = "0.1.0" }
-zxcide-parallel = { path = "crates/parallel", version = "0.1.0" }
+zxcide = { path = "crates/codec", version = "0.2.0" }
+zxcide-seek = { path = "crates/seek", version = "0.2.0" }
+zxcide-parallel = { path = "crates/parallel", version = "0.2.0" }
 tracy-client = { version = "0.19", default-features = false, features = ["enable", "ondemand", "only-localhost"] }
 
 [profile.profiling]

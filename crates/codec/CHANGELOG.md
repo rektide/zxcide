@@ -1,0 +1,33 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.2.0] - 2026-12-11
+
+### Added
+
+- Add `DensePricing` (`Flat`, `Adaptive` [default], `AdaptiveTokens`) on `EncodeOptions` (re-exported from `zxcide`) to choose between constant-cost DP, per-byte literal entropy pricing, and joint literal + token PivCo-Huffman cost estimation in `Mode::Dense`.
+- Add `EncodeOptions::favor_decode_speed: Option<u8>` (`1..=100`, validated at `EncodeFrame::start`) for budget-enforced SPL match splitting in `Mode::Split` and `Mode::Dense`.
+- Add frame and dictionary isolation regression tests covering multi-frame reuse and mixed-dictionary archives.
+
+### Changed
+
+- Enable `merge-simd` by default for runtime-dispatched SIMD decode acceleration (opt out with `default-features = false` for a pure scalar build).
+- Set minimum supported Rust version (`rust-version`) to `1.89` and relax `fearless_simd` from `=1.2.0` to `1.2`.
+- Hide internal diagnostic items (`ledger`, `probe`, `resize_zero`) with `#[doc(hidden)]`, add `[package.metadata.docs.rs]`, include `LICENSE` in the crate tarball, exclude workspace-external tests/benches so unpacked tarballs build standalone, and update `README.md` with badges, absolute links, and Silesia decode benchmarks.
+- Switch to an explicit package version in `Cargo.toml` for sparse rolling releases.
+
+### Performance
+
+- Replace hardcoded flat literal costs in `Mode::Dense` with deterministic pure-integer per-byte literal entropy pricing (`Adaptive`) and joint literal + token PivCo-Huffman pricing (`AdaptiveTokens`, reducing archive sizes by 0.24%–4.49% vs `Flat` and 0.27%–1.80% vs `Adaptive` across tested Silesia and JSON corpora).
+- Warm dictionary hash-table seeds across calls, add `Mode::Dense` dictionary seeding, and reuse history prefix buffers while preserving seeded/unseeded and serial/parallel byte parity.
+- Share fast XOR match extension across `Mode::Split`, `Mode::Packed`, and `Mode::Dense`.
+
+### Fixed
+
+- Cap per-match inline piece count during `favor_decode_speed` SPL match splitting to bound worst-case sequence expansion.

@@ -1,0 +1,22 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.2.0] - 2026-12-11
+
+### Added
+
+- Add `--dense-pricing <flat|adaptive|adaptive-tokens>` to `zxcide encode` to select the `Mode::Dense` cost model (default: `adaptive`).
+- Add `--favor-decode-speed[=PERCENT]` (`1..=100`, bare flag defaults to `25`) to `zxcide encode` for budget-enforced SPL match splitting.
+
+### Changed
+
+- Update workspace dependencies (`zxcide`, `zxcide-seek`, `zxcide-parallel`) to `0.2.0`.
+- Enable `merge-simd` by default for runtime-dispatched SIMD decode acceleration (opt out with `--no-default-features` for a pure scalar build).
+- Set minimum supported Rust version (`rust-version`) to `1.89`, include `LICENSE` in the crate tarball, exclude workspace-external integration tests so unpacked tarballs build standalone, and update `README.md` with badges and absolute links.
+- Switch to an explicit package version in `Cargo.toml` for sparse rolling releases.
