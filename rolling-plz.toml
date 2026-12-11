@@ -1,9 +1,21 @@
 [workspace]
 rolling_version_group = "zxcide"
 features_always_increment_minor = true
-pr_branch_prefix = "rolling-plz-"
-pr_labels = ["release"]
 semver_check = true
+
+[changelog]
+commit_parsers = [
+    { message = "^(feat|Add\\b|Expose\\b|Support\\b)", group = "Added" },
+    { message = "^(fix|Fix\\b|Cap\\b|Prevent\\b)", group = "Fixed" },
+    { message = "^(perf|Estimate\\b|Warm\\b|Share\\b|Optimize\\b|Speed\\b)", group = "Performance" },
+    { message = "^(changed|Change\\b|Use\\b|Polish\\b|Relax\\b|Enable\\b|Switch\\b|Update\\b|Refresh\\b)", group = "Changed" },
+    { message = "^(deprecated|Deprecate\\b)", group = "Deprecated" },
+    { message = "^(removed|Remove\\b|Drop\\b)", group = "Removed" },
+    { message = "^(security|Security\\b)", group = "Security" },
+    { message = "^(doc|docs|Explain\\b|Document\\b)", group = "Documentation" },
+    { message = "^Record .* in beads export", skip = true },
+    { message = ".*", group = "Other" },
+]
 
 [[package]]
 name = "zxcide-component"
