@@ -104,7 +104,7 @@ fn encode_dense_pricing_flag_and_validation() {
     }
     fs::write(&src, &plain).unwrap();
 
-    // Default --mode dense matches explicit --dense-pricing adaptive.
+    // Default --mode dense matches explicit --dense-pricing adaptive-tokens.
     let out_default = dir.path().join("default.zxc");
     assert!(
         Command::new(exe)
@@ -127,11 +127,11 @@ fn encode_dense_pricing_flag_and_validation() {
             .status()
             .unwrap();
         assert!(status.success(), "encode failed for --dense-pricing {pricing}");
-        if pricing == "adaptive" {
+        if pricing == "adaptive-tokens" {
             assert_eq!(
                 fs::read(&archive).unwrap(),
                 fs::read(&out_default).unwrap(),
-                "default --dense-pricing must match adaptive"
+                "default --dense-pricing must match adaptive-tokens"
             );
         }
         let decoded = Command::new(exe).arg("decode").arg(&archive).output().unwrap();

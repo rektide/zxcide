@@ -104,7 +104,7 @@ enum Command {
         #[arg(long, value_enum, default_value = "split")]
         mode: Layout,
         /// Literal and token cost model for `--mode dense` (ignored for `split`/`packed`).
-        #[arg(long, value_enum, default_value = "adaptive")]
+        #[arg(long, value_enum, default_value = "adaptive-tokens")]
         dense_pricing: DensePricingArg,
         /// Block size exponent (default 19 = 512 KiB).
         #[arg(long,default_value_t=19,value_parser=clap::value_parser!(u8).range(12..=21))]

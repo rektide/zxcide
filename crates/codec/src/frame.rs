@@ -30,7 +30,6 @@ pub enum DensePricing {
     /// Estimates literal bit prices from block and post-LZ literal frequencies
     /// (plus any shared dictionary Huffman table), improving compression on
     /// structured records and dictionary-backed inputs.
-    #[default]
     Adaptive,
     /// Joint data-driven per-byte literal costs and per-token `(ll_nib, ml_nib)`
     /// Huffman costs.
@@ -38,6 +37,7 @@ pub enum DensePricing {
     /// Refines both literal and sequence-token prices from the first span's
     /// post-LZ statistics and updates them cumulatively across subsequent spans,
     /// charging offset width, per-token entropy cost, and varint overflow bits.
+    #[default]
     AdaptiveTokens,
 }
 
