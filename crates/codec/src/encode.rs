@@ -103,9 +103,25 @@ fn prepare_seed(data: &[u8], dict: &Dictionary, table: &mut Vec<u32>) {
     seed_prefix(data, interior..prefix, table);
 }
 
-pub(super) fn extend(data: &[u8], mut at: usize, mut prev: usize) -> usize {
+#[inline(always)]
+pub(super) fn extend(data: &[u8], at: usize, prev: usize) -> usize {
+    if at + 8 <= data.len() && prev + 8 <= data.len() {
+        let a = u64::from_le_bytes(data[at..at + 8].try_into().unwrap());
+        let b = u64::from_le_bytes(data[prev..prev + 8].try_into().unwrap());
+        let diff = a ^ b;
+        if diff != 0 {
+            return diff.trailing_zeros() as usize / 8;
+        }
+        return 8 + extend_rest(data, at + 8, prev + 8);
+    }
+    extend_rest(data, at, prev)
+}
+
+#[cold]
+#[inline(never)]
+fn extend_rest(data: &[u8], mut at: usize, mut prev: usize) -> usize {
     let start = at;
-    while at + 8 <= data.len() {
+    while at + 8 <= data.len() && prev + 8 <= data.len() {
         let a = u64::from_le_bytes(data[at..at + 8].try_into().unwrap());
         let b = u64::from_le_bytes(data[prev..prev + 8].try_into().unwrap());
         let diff = a ^ b;
@@ -115,7 +131,7 @@ pub(super) fn extend(data: &[u8], mut at: usize, mut prev: usize) -> usize {
         at += 8;
         prev += 8;
     }
-    while at < data.len() && data[at] == data[prev] {
+    while at < data.len() && prev < data.len() && data[at] == data[prev] {
         at += 1;
         prev += 1;
     }

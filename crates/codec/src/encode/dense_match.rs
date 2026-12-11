@@ -9,6 +9,9 @@ const WINDOW: usize = 1 << 16;
 const SEARCH_DEPTH: usize = 24;
 pub(super) const SPAN: usize = 32 * 1024;
 pub(super) const MIN_MATCH: usize = 5;
+const ML_OVERFLOW_1: usize = MIN_MATCH + 15;
+const ML_OVERFLOW_2: usize = ML_OVERFLOW_1 + 128;
+const ML_OVERFLOW_3: usize = ML_OVERFLOW_1 + 16384;
 const LONG_MATCH: usize = 128;
 const LONG_MATCH_TAIL: usize = 16;
 
@@ -39,15 +42,9 @@ const PIVCO_ENTROPY_BIAS: u32 = COST_SCALE / 2;
 pub(super) struct Parser {
     pub(super) heads: Vec<u32>,
     pub(super) links: Vec<u16>,
-    states: Vec<State>,
+    dp_bits: Vec<u32>,
+    dp_meta: Vec<u32>, // low 16 bits: len (0 for literal), high 16 bits: off
     candidates: Vec<Candidate>,
-}
-
-#[derive(Clone, Copy)]
-struct State {
-    bits: u32,
-    len: u16, // incoming match length (bounded by SPAN), or zero for a literal
-    off: u16,
 }
 
 #[derive(Clone, Copy)]
@@ -61,13 +58,14 @@ fn word(data: &[u8], at: usize) -> u32 {
 }
 
 impl Parser {
-    fn insert(&mut self, at: usize, word: u32, fifth: u8) -> usize {
+    #[inline(always)]
+    fn insert_in(heads: &mut [u32; 1 << HASH_BITS], links: &mut [u16; WINDOW], at: usize, word: u32, fifth: u8) -> u32 {
         let v = u64::from(word) | (u64::from(fifth) << 32);
         let key = (v.wrapping_mul(0x9e3779b185ebca87) >> (64 - HASH_BITS)) as usize;
-        let prev = std::mem::replace(&mut self.heads[key], at as u32) as usize;
+        let prev = std::mem::replace(&mut heads[key], at as u32);
         // No link when the previous head is absent or will be out of reach
         // from any future position. An exact-window head is still returned.
-        self.links[at & (WINDOW - 1)] = u16::try_from(at.saturating_sub(prev)).unwrap_or(0);
+        links[at & (WINDOW - 1)] = u16::try_from(at.saturating_sub(prev as usize)).unwrap_or(0);
         prev
     }
 
@@ -84,8 +82,14 @@ impl Parser {
     }
 
     pub(super) fn index(&mut self, data: &[u8], range: Range<usize>) {
-        for at in range.start..range.end.min(data.len().saturating_sub(MIN_MATCH - 1)) {
-            self.insert(at, word(data, at), data[at + 4]);
+        let end = range.end.min(data.len().saturating_sub(MIN_MATCH - 1));
+        if range.start >= end {
+            return;
+        }
+        let heads: &mut [u32; 1 << HASH_BITS] = (&mut self.heads[..1 << HASH_BITS]).try_into().unwrap();
+        let links: &mut [u16; WINDOW] = (&mut self.links[..WINDOW]).try_into().unwrap();
+        for at in range.start..end {
+            Self::insert_in(heads, links, at, word(data, at), data[at + 4]);
         }
     }
 
@@ -127,15 +131,28 @@ impl Parser {
         crate::probe!({ add("index:dense dictionary prefix", (prefix - interior) * 6) });
     }
 
-    fn longest(&self, data: &[u8], at: usize, word_at: u32, mut prev: usize) -> (usize, u16) {
+    #[inline(always)]
+    fn longest_in(
+        links: &[u16; WINDOW],
+        data: &[u8],
+        at: usize,
+        word_at: u32,
+        fifth: u8,
+        prev_u32: u32,
+    ) -> (usize, u16) {
+        if (at as u64).wrapping_sub(u64::from(prev_u32)).wrapping_sub(1) >= WINDOW as u64 {
+            return (MIN_MATCH - 1, 0);
+        }
+        let mut prev = prev_u32 as usize;
+        let min_prev = at.saturating_sub(WINDOW);
         let mut best = MIN_MATCH - 1;
         let mut off = 0;
+        let mut target = fifth;
+        let prefix = &data[..at + MIN_MATCH];
+        let mut best_slice = &data[best..at + best];
         for _ in 0..SEARCH_DEPTH {
-            if prev >= at || at - prev > WINDOW {
-                break;
-            }
             // A longer candidate must cover the first mismatch after `best`.
-            if data[at + best] == data[prev + best] && word_at == word(data, prev) && data[at + 4] == data[prev + 4] {
+            if best_slice[prev] == target && word(prefix, prev) == word_at && prefix[prev + 4] == fifth {
                 let len = MIN_MATCH + extend(data, at + MIN_MATCH, prev + MIN_MATCH);
                 if len > best {
                     best = len;
@@ -143,15 +160,18 @@ impl Parser {
                     if best >= LONG_MATCH || at + best == data.len() {
                         break;
                     }
+                    target = data[at + best];
+                    best_slice = &data[best..at + best];
                 }
             }
-            if at - prev == WINDOW {
-                // The next link would be outside the window, and the ring
-                // slot for `prev` was overwritten by the current insertion.
+            if prev <= min_prev {
+                // Either `prev == 0` (no older position) or `at - prev == WINDOW`
+                // (next link would be outside the window and the ring slot for
+                // `prev` was overwritten by the current insertion).
                 break;
             }
-            let delta = usize::from(self.links[prev & (WINDOW - 1)]);
-            if delta == 0 {
+            let delta = usize::from(links[prev & (WINDOW - 1)]);
+            if delta == 0 || delta > prev - min_prev {
                 break;
             }
             prev -= delta;
@@ -218,13 +238,13 @@ impl Parser {
                         let mut span_lits = 0usize;
                         let mut pos = end - start;
                         while pos != 0 {
-                            let prev = self.states[pos];
-                            if prev.len == 0 {
+                            let len = usize::from(self.dp_meta[pos] as u16);
+                            if len == 0 {
                                 pos -= 1;
                                 span_freq[usize::from(data[prefix + start + pos])] += 1;
                                 span_lits += 1;
                             } else {
-                                pos -= usize::from(prev.len);
+                                pos -= len;
                             }
                         }
                         let refined = literal_costs_from_freq(&span_freq, span_lits, dict_lengths);
@@ -263,20 +283,20 @@ impl Parser {
             let prior_matches = matches.len();
             let mut pos = end - start;
             while pos != 0 {
-                let prev = self.states[pos];
-                if prev.len == 0 {
+                let meta = self.dp_meta[pos];
+                let len = usize::from(meta as u16);
+                if len == 0 {
                     pos -= 1;
                     if pricing != DensePricing::Flat {
                         lit_freq[usize::from(data[prefix + start + pos])] += 1;
                         lit_count += 1;
                     }
                 } else {
-                    let len = usize::from(prev.len);
                     pos -= len;
                     matches.push(Match {
                         at: start + pos,
                         len,
-                        off: prev.off,
+                        off: (meta >> 16) as u16,
                     });
                 }
             }
@@ -331,8 +351,8 @@ impl Parser {
         let mut run = 0usize;
         let mut pos = span_len;
         while pos != 0 {
-            let prev = self.states[pos];
-            if prev.len == 0 {
+            let len = usize::from(self.dp_meta[pos] as u16);
+            if len == 0 {
                 pos -= 1;
                 lit_freq[usize::from(data[base + pos])] += 1;
                 lit_count += 1;
@@ -343,7 +363,6 @@ impl Parser {
                     tok_freq[usize::from(tok)] += 1;
                     tok_count += 1;
                 }
-                let len = usize::from(prev.len);
                 pending_ml = Some((len - MIN_MATCH).min(15) as u8);
                 run = 0;
                 pos -= len;
@@ -359,17 +378,23 @@ impl Parser {
 
     fn find_candidates(&mut self, data: &[u8], start: usize, end: usize) {
         let n = end - start;
-        self.candidates.clear();
-        self.candidates.reserve_exact(n);
+        if self.candidates.len() < n {
+            self.candidates.resize(n, Candidate { len: 0, off: 0 });
+        }
+        let candidates = &mut self.candidates[..n];
+        let heads: &mut [u32; 1 << HASH_BITS] = (&mut self.heads[..1 << HASH_BITS]).try_into().unwrap();
+        let links: &mut [u16; WINDOW] = (&mut self.links[..WINDOW]).try_into().unwrap();
+        let span_data = &data[..end];
         let mut skip_until = 0;
-        for pos in 0..n {
+        for (pos, slot) in candidates.iter_mut().enumerate() {
             let at = start + pos;
             let mut cand = Candidate { len: 0, off: 0 };
             if data.len() - at >= MIN_MATCH {
                 let w = word(data, at);
-                let prev = self.insert(at, w, data[at + 4]);
+                let fifth = data[at + 4];
+                let prev = Self::insert_in(heads, links, at, w, fifth);
                 if pos >= skip_until && n - pos >= MIN_MATCH {
-                    let (max_len, off) = self.longest(&data[..end], at, w, prev);
+                    let (max_len, off) = Self::longest_in(links, span_data, at, w, fifth, prev);
                     if max_len >= MIN_MATCH {
                         cand = Candidate {
                             len: max_len as u16,
@@ -385,86 +410,70 @@ impl Parser {
                     }
                 }
             }
-            self.candidates.push(cand);
+            *slot = cand;
+        }
+    }
+
+    fn init_dp(&mut self, n: usize) {
+        self.dp_bits.clear();
+        self.dp_bits.reserve_exact(n + 1);
+        self.dp_bits.resize(n + 1, u32::MAX);
+        self.dp_bits[0] = 0;
+        if self.dp_meta.len() < n + 1 {
+            self.dp_meta.resize(n + 1, 0);
         }
     }
 
     fn dp_span_flat(&mut self, start: usize, end: usize, mut ll: usize) {
         let n = end - start;
-        self.states.clear();
-        self.states.reserve_exact(n + 1);
-        self.states.resize(
-            n + 1,
-            State {
-                bits: u32::MAX,
-                len: 0,
-                off: 0,
-            },
-        );
-        self.states[0].bits = 0;
-        for pos in 0..n {
-            let current = self.states[pos];
+        self.init_dp(n);
+        let dp_bits = &mut self.dp_bits[..=n];
+        let dp_meta = &mut self.dp_meta[..=n];
+        let candidates = &self.candidates[..n];
+        for (pos, &cand) in candidates.iter().enumerate() {
+            let cur_bits = dp_bits[pos];
             if pos != 0 {
-                ll = if current.len == 0 { ll + 1 } else { 0 };
+                ll = if (dp_meta[pos] as u16) == 0 { ll + 1 } else { 0 };
             }
-            let lit_bits = current.bits + FLAT_LITERAL_COST;
-            if lit_bits < self.states[pos + 1].bits {
-                self.states[pos + 1] = State {
-                    bits: lit_bits,
-                    len: 0,
-                    off: 0,
-                };
-            }
-            let cand = self.candidates[pos];
+            let lit_bits = cur_bits + FLAT_LITERAL_COST;
+            let next_bits = dp_bits[pos + 1];
+            let better = lit_bits < next_bits;
+            dp_bits[pos + 1] = std::hint::select_unpredictable(better, lit_bits, next_bits);
+            dp_meta[pos + 1] = std::hint::select_unpredictable(better, 0, dp_meta[pos + 1]);
             let max_len = usize::from(cand.len);
             if max_len < MIN_MATCH {
                 continue;
             }
 
-            let base = current.bits + SEQUENCE_COST + overflow_bits(ll, 15);
-            for len in MIN_MATCH..=max_len {
-                let bits = base + overflow_bits(len, MIN_MATCH + 15);
-                let next = &mut self.states[pos + len];
-                if bits < next.bits {
-                    *next = State {
-                        bits,
-                        len: len as u16,
-                        off: cand.off,
-                    };
-                }
-            }
+            let base = cur_bits + SEQUENCE_COST + overflow_bits(ll, 15);
+            relax_match_const(
+                &mut dp_bits[pos..=pos + max_len],
+                &mut dp_meta[pos..=pos + max_len],
+                base,
+                max_len,
+                cand.off,
+            );
         }
     }
 
     fn dp_span(&mut self, data: &[u8], start: usize, end: usize, mut ll: usize, lit_costs: &[u32; 256]) {
         let n = end - start;
-        self.states.clear();
-        self.states.reserve_exact(n + 1);
-        self.states.resize(
-            n + 1,
-            State {
-                bits: u32::MAX,
-                len: 0,
-                off: 0,
-            },
-        );
-        self.states[0].bits = 0;
-        for pos in 0..n {
-            let at = start + pos;
-            let current = self.states[pos];
+        self.init_dp(n);
+        let dp_bits = &mut self.dp_bits[..=n];
+        let dp_meta = &mut self.dp_meta[..=n];
+        let candidates = &self.candidates[..n];
+        let span_bytes = &data[start..end];
+        for (pos, (&cand, &b)) in candidates.iter().zip(span_bytes).enumerate() {
+            let cur_bits = dp_bits[pos];
             if pos != 0 {
                 // A literal state can only have come from the previous byte.
-                ll = if current.len == 0 { ll + 1 } else { 0 };
+                ll = if (dp_meta[pos] as u16) == 0 { ll + 1 } else { 0 };
             }
-            let lit_bits = current.bits + lit_costs[usize::from(data[at])];
-            if lit_bits < self.states[pos + 1].bits {
-                self.states[pos + 1] = State {
-                    bits: lit_bits,
-                    len: 0,
-                    off: 0,
-                };
-            }
-            let cand = self.candidates[pos];
+            let lit_bits = cur_bits + lit_costs[usize::from(b)];
+            let next_bits = dp_bits[pos + 1];
+            let better = lit_bits < next_bits;
+            dp_bits[pos + 1] = std::hint::select_unpredictable(better, lit_bits, next_bits);
+            dp_meta[pos + 1] = std::hint::select_unpredictable(better, 0, dp_meta[pos + 1]);
             let max_len = usize::from(cand.len);
             if max_len < MIN_MATCH {
                 continue;
@@ -473,18 +482,14 @@ impl Parser {
             // Keep the least estimated cost per endpoint. Allow shortening a
             // match to reach a better next match. Literal-run prices use only
             // the winning path, not every possible run length at this byte.
-            let base = current.bits + SEQUENCE_COST + overflow_bits(ll, 15);
-            for len in MIN_MATCH..=max_len {
-                let bits = base + overflow_bits(len, MIN_MATCH + 15);
-                let next = &mut self.states[pos + len];
-                if bits < next.bits {
-                    *next = State {
-                        bits,
-                        len: len as u16,
-                        off: cand.off,
-                    };
-                }
-            }
+            let base = cur_bits + SEQUENCE_COST + overflow_bits(ll, 15);
+            relax_match_const(
+                &mut dp_bits[pos..=pos + max_len],
+                &mut dp_meta[pos..=pos + max_len],
+                base,
+                max_len,
+                cand.off,
+            );
         }
     }
 
@@ -498,52 +503,113 @@ impl Parser {
         tok_costs: &[u32; 256],
     ) {
         let n = end - start;
-        self.states.clear();
-        self.states.reserve_exact(n + 1);
-        self.states.resize(
-            n + 1,
-            State {
-                bits: u32::MAX,
-                len: 0,
-                off: 0,
-            },
-        );
-        self.states[0].bits = 0;
-        for pos in 0..n {
-            let at = start + pos;
-            let current = self.states[pos];
+        self.init_dp(n);
+        let dp_bits = &mut self.dp_bits[..=n];
+        let dp_meta = &mut self.dp_meta[..=n];
+        let candidates = &self.candidates[..n];
+        let span_bytes = &data[start..end];
+        for (pos, (&cand, &b)) in candidates.iter().zip(span_bytes).enumerate() {
+            let cur_bits = dp_bits[pos];
             if pos != 0 {
-                ll = if current.len == 0 { ll + 1 } else { 0 };
+                ll = if (dp_meta[pos] as u16) == 0 { ll + 1 } else { 0 };
             }
-            let lit_bits = current.bits + lit_costs[usize::from(data[at])];
-            if lit_bits < self.states[pos + 1].bits {
-                self.states[pos + 1] = State {
-                    bits: lit_bits,
-                    len: 0,
-                    off: 0,
-                };
-            }
-            let cand = self.candidates[pos];
+            let lit_bits = cur_bits + lit_costs[usize::from(b)];
+            let next_bits = dp_bits[pos + 1];
+            let better = lit_bits < next_bits;
+            dp_bits[pos + 1] = std::hint::select_unpredictable(better, lit_bits, next_bits);
+            dp_meta[pos + 1] = std::hint::select_unpredictable(better, 0, dp_meta[pos + 1]);
             let max_len = usize::from(cand.len);
             if max_len < MIN_MATCH {
                 continue;
             }
 
-            let ll_hi = ll.min(15) << 4;
-            let base = current.bits + OFFSET_COST + overflow_bits(ll, 15);
-            for len in MIN_MATCH..=max_len {
-                let tok = ll_hi | (len - MIN_MATCH).min(15);
-                let bits = base + tok_costs[tok] + overflow_bits(len, MIN_MATCH + 15);
-                let next = &mut self.states[pos + len];
-                if bits < next.bits {
-                    *next = State {
-                        bits,
-                        len: len as u16,
-                        off: cand.off,
-                    };
-                }
-            }
+            let tok_row: &[u32; 16] = tok_costs[ll.min(15) << 4..][..16].try_into().unwrap();
+            let base = cur_bits + OFFSET_COST + overflow_bits(ll, 15);
+            relax_match_tokens(
+                &mut dp_bits[pos..=pos + max_len],
+                &mut dp_meta[pos..=pos + max_len],
+                base,
+                max_len,
+                cand.off,
+                tok_row,
+            );
         }
+    }
+}
+
+#[inline(always)]
+fn relax_const_range(dp_bits: &mut [u32], dp_meta: &mut [u32], bits: u32, start_len: usize, end_len: usize, off: u16) {
+    let meta_base = (u32::from(off) << 16) | (start_len as u32);
+    for (k, (nb, nm)) in dp_bits[start_len..=end_len]
+        .iter_mut()
+        .zip(&mut dp_meta[start_len..=end_len])
+        .enumerate()
+    {
+        let cur = *nb;
+        let better = bits < cur;
+        *nb = std::hint::select_unpredictable(better, bits, cur);
+        *nm = std::hint::select_unpredictable(better, meta_base + k as u32, *nm);
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn relax_match_overflow(dp_bits: &mut [u32], dp_meta: &mut [u32], base: u32, max_len: usize, off: u16) {
+    relax_const_range(
+        dp_bits,
+        dp_meta,
+        base + (8 << COST_SHIFT),
+        ML_OVERFLOW_1,
+        max_len.min(ML_OVERFLOW_2 - 1),
+        off,
+    );
+    if max_len >= ML_OVERFLOW_2 {
+        relax_const_range(
+            dp_bits,
+            dp_meta,
+            base + (16 << COST_SHIFT),
+            ML_OVERFLOW_2,
+            max_len.min(ML_OVERFLOW_3 - 1),
+            off,
+        );
+        if max_len >= ML_OVERFLOW_3 {
+            relax_const_range(dp_bits, dp_meta, base + (24 << COST_SHIFT), ML_OVERFLOW_3, max_len, off);
+        }
+    }
+}
+
+#[inline(always)]
+fn relax_match_const(dp_bits: &mut [u32], dp_meta: &mut [u32], base: u32, max_len: usize, off: u16) {
+    relax_const_range(dp_bits, dp_meta, base, MIN_MATCH, max_len.min(ML_OVERFLOW_1 - 1), off);
+    if max_len >= ML_OVERFLOW_1 {
+        relax_match_overflow(dp_bits, dp_meta, base, max_len, off);
+    }
+}
+
+#[inline(always)]
+fn relax_match_tokens(
+    dp_bits: &mut [u32],
+    dp_meta: &mut [u32],
+    base: u32,
+    max_len: usize,
+    off: u16,
+    tok_row: &[u32; 16],
+) {
+    let seg1_end = max_len.min(ML_OVERFLOW_1 - 1);
+    let meta_base = (u32::from(off) << 16) | (MIN_MATCH as u32);
+    for (k, (nb, nm)) in dp_bits[MIN_MATCH..=seg1_end]
+        .iter_mut()
+        .zip(&mut dp_meta[MIN_MATCH..=seg1_end])
+        .enumerate()
+    {
+        let bits = base + tok_row[k & 15];
+        let cur = *nb;
+        let better = bits < cur;
+        *nb = std::hint::select_unpredictable(better, bits, cur);
+        *nm = std::hint::select_unpredictable(better, meta_base + k as u32, *nm);
+    }
+    if max_len >= ML_OVERFLOW_1 {
+        relax_match_overflow(dp_bits, dp_meta, base + tok_row[15], max_len, off);
     }
 }
 
