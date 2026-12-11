@@ -20,7 +20,7 @@ fn make_frame(plain: &[u8], checksum: bool, dictionary: Option<&Dictionary>) -> 
             checksum,
             seekable: true,
             dictionary,
-            favor_decode_speed: None,
+            ..Default::default()
         },
     )
     .unwrap();
@@ -402,7 +402,7 @@ fn copy_range_isolates_no_dictionary_frame_from_prior_dictionary() {
             checksum: true,
             seekable: true,
             dictionary: Some(&dicts[1]),
-            favor_decode_speed: None,
+            ..Default::default()
         },
     )
     .unwrap();
@@ -482,6 +482,7 @@ fn favor_decode_speed_seekable_archive_extracts_exact_ranges() {
                 seekable: true,
                 dictionary: None,
                 favor_decode_speed: Some(25),
+                ..Default::default()
             },
         )
         .unwrap();

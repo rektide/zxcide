@@ -90,3 +90,64 @@ fn encode_favor_decode_speed_flag_and_validation() {
         assert!(!bad_out.exists(), "should not create output for {bad}");
     }
 }
+
+#[test]
+fn encode_dense_pricing_flag_and_validation() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = env!("CARGO_BIN_EXE_zxcide");
+    let src = dir.path().join("records.jsonl");
+    let mut plain = Vec::new();
+    for i in 0..400usize {
+        plain.extend_from_slice(
+            format!("{{\"id\":{i:04},\"svc\":\"billing\",\"status\":200,\"ok\":true}}\n").as_bytes(),
+        );
+    }
+    fs::write(&src, &plain).unwrap();
+
+    // Default --mode dense matches explicit --dense-pricing adaptive.
+    let out_default = dir.path().join("default.zxc");
+    assert!(
+        Command::new(exe)
+            .args(["encode", "--mode", "dense"])
+            .arg(&src)
+            .arg("-o")
+            .arg(&out_default)
+            .status()
+            .unwrap()
+            .success()
+    );
+
+    for pricing in ["flat", "adaptive", "adaptive-tokens"] {
+        let archive = dir.path().join(format!("{pricing}.zxc"));
+        let status = Command::new(exe)
+            .args(["encode", "--mode", "dense", "--dense-pricing", pricing])
+            .arg(&src)
+            .arg("-o")
+            .arg(&archive)
+            .status()
+            .unwrap();
+        assert!(status.success(), "encode failed for --dense-pricing {pricing}");
+        if pricing == "adaptive" {
+            assert_eq!(
+                fs::read(&archive).unwrap(),
+                fs::read(&out_default).unwrap(),
+                "default --dense-pricing must match adaptive"
+            );
+        }
+        let decoded = Command::new(exe).arg("decode").arg(&archive).output().unwrap();
+        assert!(decoded.status.success(), "decode failed for {pricing}");
+        assert_eq!(decoded.stdout, plain, "roundtrip mismatch for {pricing}");
+    }
+
+    // Invalid pricing value must be rejected without publishing output.
+    let bad_out = dir.path().join("bad.zxc");
+    let res = Command::new(exe)
+        .args(["encode", "--mode", "dense", "--dense-pricing", "invalid-mode"])
+        .arg(&src)
+        .arg("-o")
+        .arg(&bad_out)
+        .output()
+        .unwrap();
+    assert!(!res.status.success());
+    assert!(!bad_out.exists());
+}

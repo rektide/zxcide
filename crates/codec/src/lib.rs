@@ -88,7 +88,7 @@ pub mod wire;
 pub use block::{BlockDecoder, OwnedVerifiedBlock, VerifiedBlock};
 pub use dict::Dictionary;
 pub use encode::{BlockEncoder, EncodedBlock};
-pub use frame::{DecodeOptions, Decoder, EncodeOptions, Encoder, Mode, decode, encode};
+pub use frame::{DecodeOptions, Decoder, DensePricing, EncodeOptions, Encoder, Mode, decode, encode};
 
 /// Frame I/O shared by the serial codec and the parallel codec driver.
 pub mod stream {

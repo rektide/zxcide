@@ -67,7 +67,7 @@ fn byte_identical_to_serial_for_all_frame_settings() {
                         checksum,
                         seekable,
                         dictionary,
-                        favor_decode_speed: None,
+                        ..Default::default()
                     };
                     let expected = serial(&plain, options);
                     for &backend in Backend::available() {
@@ -476,7 +476,7 @@ fn warm_pool_isolates_no_dictionary_frame_from_prior_dictionary() {
             checksum: true,
             seekable: true,
             dictionary: Some(&dicts[1]),
-            favor_decode_speed: None,
+            ..Default::default()
         },
     );
     let text_huf_valid = patch_frame_header(&fixtures("dict_seekable_l7.zxc"), Some(12), false);
@@ -498,7 +498,7 @@ fn warm_pool_isolates_no_dictionary_frame_from_prior_dictionary() {
             checksum: true,
             seekable: true,
             dictionary: Some(&dicts[0]),
-            favor_decode_speed: None,
+            ..Default::default()
         },
     );
     let http_valid = serial(
@@ -509,7 +509,7 @@ fn warm_pool_isolates_no_dictionary_frame_from_prior_dictionary() {
             checksum: true,
             seekable: true,
             dictionary: Some(&dicts[0]),
-            favor_decode_speed: None,
+            ..Default::default()
         },
     );
     assert_eq!(http_valid[16], 1);
@@ -570,6 +570,7 @@ fn favor_decode_speed_is_byte_identical_in_parallel_and_validates_range() {
                 seekable: true,
                 dictionary,
                 favor_decode_speed: Some(25),
+                ..Default::default()
             };
             let expected = serial(&plain, options);
             for &backend in Backend::available() {
@@ -601,6 +602,50 @@ fn favor_decode_speed_is_byte_identical_in_parallel_and_validates_range() {
             let mut out = Vec::new();
             let err = encode(&plain[..], &mut out, opt, config(Backend::Crossbeam, workers, 4)).unwrap_err();
             assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        }
+    }
+}
+
+#[test]
+fn dense_pricing_variants_are_byte_identical_in_parallel() {
+    use zxcide::DensePricing;
+
+    let plain = source();
+    let dicts = dictionaries();
+    for pricing in [DensePricing::Flat, DensePricing::Adaptive, DensePricing::AdaptiveTokens] {
+        for dictionary in [None, Some(&dicts[1])] {
+            let options = EncodeOptions {
+                block_log: 12,
+                mode: Mode::Dense,
+                dense_pricing: pricing,
+                checksum: true,
+                seekable: true,
+                dictionary,
+                ..Default::default()
+            };
+            let expected = serial(&plain, options);
+            for &backend in Backend::available() {
+                let mut archive = Vec::new();
+                encode(&plain[..], &mut archive, options, config(backend, 3, 5)).unwrap();
+                assert_eq!(
+                    archive,
+                    expected,
+                    "{backend:?} {pricing:?} dict={}",
+                    dictionary.is_some()
+                );
+                let mut decoded = Vec::new();
+                decode(
+                    &archive[..],
+                    &mut decoded,
+                    DecodeOptions {
+                        dictionaries: &dicts,
+                        max_output: Some(plain.len() as u64),
+                    },
+                    config(backend, 4, 4),
+                )
+                .unwrap();
+                assert_eq!(decoded, plain, "{backend:?} {pricing:?}");
+            }
         }
     }
 }

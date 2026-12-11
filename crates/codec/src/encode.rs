@@ -324,6 +324,7 @@ impl BlockEncoder {
         }
         let EncodeOptions {
             mode,
+            dense_pricing,
             dictionary: dict,
             block_log,
             favor_decode_speed,
@@ -354,7 +355,7 @@ impl BlockEncoder {
             });
             let dict_lengths = dict.and_then(|d| d.tree.as_ref()).map(crate::entropy::Tree::lengths);
             self.dense_match
-                .parse(input, prefix, seed, dict_lengths, &mut self.matches);
+                .parse(input, prefix, seed, dict_lengths, dense_pricing, &mut self.matches);
         } else {
             // Keep the single-slot parser and its shared dictionary snapshot
             // for the cheaper modes.

@@ -14,6 +14,33 @@ pub enum Mode {
     Dense,
 }
 
+/// Literal and token cost model used by [`Mode::Dense`]'s dynamic-programming parser.
+///
+/// Ignored for [`Mode::Split`] and [`Mode::Packed`].
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum DensePricing {
+    /// Constant-cost single-pass DP (`7` bits/literal, `21` bits/sequence).
+    ///
+    /// Skips literal histograms and the first-span refinement pass; matches the
+    /// fast baseline [`Mode::Dense`] parser and is often slightly tighter on
+    /// uniform English prose.
+    Flat,
+    /// Data-driven per-byte literal costs with a fixed `21`-bit sequence cost.
+    ///
+    /// Estimates literal bit prices from block and post-LZ literal frequencies
+    /// (plus any shared dictionary Huffman table), improving compression on
+    /// structured records and dictionary-backed inputs.
+    #[default]
+    Adaptive,
+    /// Joint data-driven per-byte literal costs and per-token `(ll_nib, ml_nib)`
+    /// Huffman costs.
+    ///
+    /// Refines both literal and sequence-token prices from the first span's
+    /// post-LZ statistics and updates them cumulatively across subsequent spans,
+    /// charging offset width, per-token entropy cost, and varint overflow bits.
+    AdaptiveTokens,
+}
+
 /// Settings for one encoded frame.
 #[derive(Clone, Copy, Debug)]
 pub struct EncodeOptions<'a> {
@@ -21,6 +48,10 @@ pub struct EncodeOptions<'a> {
     pub block_log: u8,
     /// Match-search policy and stream layout.
     pub mode: Mode,
+    /// Literal and token cost model for [`Mode::Dense`]'s DP parser.
+    ///
+    /// Ignored for [`Mode::Split`] and [`Mode::Packed`].
+    pub dense_pricing: DensePricing,
     /// Emit per-block checksums and a frame digest.
     pub checksum: bool,
     /// Emit a seek index. Requires four extra bytes of memory per block.
@@ -51,6 +82,7 @@ impl Default for EncodeOptions<'_> {
         Self {
             block_log: 19,
             mode: Mode::Split,
+            dense_pricing: DensePricing::default(),
             checksum: true,
             seekable: false,
             dictionary: None,

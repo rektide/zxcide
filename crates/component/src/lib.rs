@@ -24,6 +24,7 @@ impl Guest for Codec {
                 Mode::Packed => zxcide::Mode::Packed,
                 Mode::Dense => zxcide::Mode::Dense,
             },
+            dense_pricing: zxcide::DensePricing::default(),
             block_log: options.block_log,
             checksum: options.checksum,
             seekable: options.seekable,

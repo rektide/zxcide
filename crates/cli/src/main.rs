@@ -14,7 +14,7 @@ use std::{
     process::ExitCode,
 };
 use tempfile::NamedTempFile;
-use zxcide::{DecodeOptions, Dictionary, EncodeOptions, Mode};
+use zxcide::{DecodeOptions, DensePricing, Dictionary, EncodeOptions, Mode};
 
 #[derive(Parser)]
 #[command(version, about = "Stream ZXC v9 archives and extract indexed byte ranges.")]
@@ -40,6 +40,12 @@ enum Layout {
     Split,
     Packed,
     Dense,
+}
+#[derive(Clone, Copy, ValueEnum)]
+enum DensePricingArg {
+    Flat,
+    Adaptive,
+    AdaptiveTokens,
 }
 #[derive(Clone, Copy, ValueEnum)]
 enum Transport {
@@ -97,6 +103,9 @@ enum Command {
         files: Files,
         #[arg(long, value_enum, default_value = "split")]
         mode: Layout,
+        /// Literal and token cost model for `--mode dense` (ignored for `split`/`packed`).
+        #[arg(long, value_enum, default_value = "adaptive")]
+        dense_pricing: DensePricingArg,
         /// Block size exponent (default 19 = 512 KiB).
         #[arg(long,default_value_t=19,value_parser=clap::value_parser!(u8).range(12..=21))]
         block_log: u8,
@@ -266,6 +275,7 @@ fn run(cli: Cli) -> io::Result<()> {
             execution,
             files,
             mode,
+            dense_pricing,
             block_log,
             no_checksum,
             seekable,
@@ -279,6 +289,11 @@ fn run(cli: Cli) -> io::Result<()> {
                     Layout::Split => Mode::Split,
                     Layout::Packed => Mode::Packed,
                     Layout::Dense => Mode::Dense,
+                },
+                dense_pricing: match dense_pricing {
+                    DensePricingArg::Flat => DensePricing::Flat,
+                    DensePricingArg::Adaptive => DensePricing::Adaptive,
+                    DensePricingArg::AdaptiveTokens => DensePricing::AdaptiveTokens,
                 },
                 checksum: !no_checksum,
                 seekable,

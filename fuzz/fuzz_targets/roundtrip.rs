@@ -1,6 +1,6 @@
 #![no_main]
 use libfuzzer_sys::fuzz_target;
-use zxcide::{EncodeOptions, Mode, decode, encode};
+use zxcide::{DensePricing, EncodeOptions, Mode, decode, encode};
 
 fuzz_target!(|data: &[u8]| {
     let Some((&flags, bytes)) = data.split_first() else {
@@ -10,6 +10,8 @@ fuzz_target!(|data: &[u8]| {
     let opt = EncodeOptions {
         block_log: 12,
         mode: [Mode::Split, Mode::Packed, Mode::Dense][usize::from(flags) % 3],
+        dense_pricing: [DensePricing::Flat, DensePricing::Adaptive, DensePricing::AdaptiveTokens]
+            [usize::from(flags >> 5) % 3],
         checksum: flags & 4 != 0,
         seekable: flags & 8 != 0,
         dictionary: None,

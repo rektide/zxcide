@@ -91,7 +91,7 @@ fn dense_search_can_use_an_older_longer_match() {
     let plain = b"ABCDE01234!ABCDE9=====ABCDE01234?";
     let at = plain.len() - 11;
     let mut matches = Vec::new();
-    dense_match::Parser::default().parse(plain, 0, None, None, &mut matches);
+    dense_match::Parser::default().parse(plain, 0, None, None, crate::DensePricing::Adaptive, &mut matches);
     assert!(
         matches
             .iter()
@@ -104,7 +104,14 @@ fn dense_parse_can_shorten_a_match_to_start_the_next_one() {
     // Match lengths at plaintext positions 0 and 5 are 8 and 7. Taking
     // the full match at 0 would leave four literals rather than a match.
     let mut matches = Vec::new();
-    dense_match::Parser::default().parse(b"abcdefgh#fghijkl#abcdefghijkl", 17, None, None, &mut matches);
+    dense_match::Parser::default().parse(
+        b"abcdefgh#fghijkl#abcdefghijkl",
+        17,
+        None,
+        None,
+        crate::DensePricing::Adaptive,
+        &mut matches,
+    );
     assert_eq!(
         matches.iter().map(|m| (m.at, m.len)).collect::<Vec<_>>(),
         [(0, 5), (5, 7)]
@@ -146,7 +153,7 @@ fn dense_history_includes_dictionary_join_and_exact_window_limit() {
     dict.content.copy_from_slice(b"xyz");
     let plain = dict.content.repeat(64);
     let history = [&dict.content[..], &plain].concat();
-    parser.parse(&history, 3, None, None, &mut matches);
+    parser.parse(&history, 3, None, None, crate::DensePricing::Adaptive, &mut matches);
     assert_eq!(matches.len(), 1);
     assert_eq!((matches[0].at, matches[0].len, matches[0].off), (0, plain.len(), 2));
     dense_roundtrip(&plain, Some(&dict), 12);
@@ -155,7 +162,14 @@ fn dense_history_includes_dictionary_join_and_exact_window_limit() {
     let bytes = &dict.content[..128];
     let plain = [&b"!"[..], bytes].concat();
     let history = [&dict.content[..], &plain].concat();
-    parser.parse(&history, dict.content.len(), None, None, &mut matches);
+    parser.parse(
+        &history,
+        dict.content.len(),
+        None,
+        None,
+        crate::DensePricing::Adaptive,
+        &mut matches,
+    );
     assert_eq!(matches.len(), 1);
     assert_eq!(
         (matches[0].at, matches[0].len, matches[0].off),
@@ -164,7 +178,14 @@ fn dense_history_includes_dictionary_join_and_exact_window_limit() {
     dense_roundtrip(&plain, Some(&dict), 12);
 
     let beyond_window = [&dict.content[..], b"!?", bytes].concat();
-    parser.parse(&beyond_window, dict.content.len(), None, None, &mut matches);
+    parser.parse(
+        &beyond_window,
+        dict.content.len(),
+        None,
+        None,
+        crate::DensePricing::Adaptive,
+        &mut matches,
+    );
     assert!(matches.is_empty());
 }
 
@@ -172,7 +193,7 @@ fn dense_history_includes_dictionary_join_and_exact_window_limit() {
 fn dense_long_match_extends_past_parse_spans_and_roundtrips() {
     let plain = vec![0x42; 1 << 21];
     let mut matches = Vec::new();
-    dense_match::Parser::default().parse(&plain, 0, None, None, &mut matches);
+    dense_match::Parser::default().parse(&plain, 0, None, None, crate::DensePricing::Adaptive, &mut matches);
     assert_eq!(matches.len(), 1);
     assert_eq!((matches[0].at, matches[0].len, matches[0].off), (1, plain.len() - 1, 0));
     dense_roundtrip(&plain, None, 21);
@@ -515,7 +536,14 @@ fn dense_literal_costs_adapt_to_skew_uniform_and_dictionary_trees() {
         *b = (i as u8).wrapping_mul(37) | 0x80;
     }
     let mut matches = Vec::new();
-    dense_match::Parser::default().parse(&span_plus, 0, None, Some(dl), &mut matches);
+    dense_match::Parser::default().parse(
+        &span_plus,
+        0,
+        None,
+        Some(dl),
+        crate::DensePricing::Adaptive,
+        &mut matches,
+    );
 }
 
 #[test]
@@ -1109,4 +1137,238 @@ fn favor_decode_speed_rejects_out_of_range_values() {
             .expect("expected error");
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
     }
+}
+
+#[test]
+fn dense_pricing_variants_roundtrip_determinism_and_mode_isolation() {
+    use crate::DensePricing;
+
+    // Synthetic multi-span inputs (> 32 KiB) covering text, structured records, and mixed binary.
+    let mut text = Vec::with_capacity(48 * 1024);
+    let sentences = [
+        b"The quick brown fox jumps over the lazy dog in the quiet morning light. ".as_slice(),
+        b"All happy families are alike; each unhappy family is unhappy in its own way. ".as_slice(),
+        b"It was the best of times, it was the worst of times, it was the age of wisdom. ".as_slice(),
+    ];
+    for i in 0..640usize {
+        text.extend_from_slice(sentences[i % sentences.len()]);
+        if i % 5 == 0 {
+            text.extend_from_slice(format!("[{i:04}] ").as_bytes());
+        }
+    }
+
+    let mut records = Vec::with_capacity(48 * 1024);
+    let mut rng = 0xfeed_face_9876_5432u64;
+    let mut next = || {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        rng
+    };
+    let svcs = ["api-gw", "auth-svc", "billing", "catalog"];
+    for i in 0..500u64 {
+        let r = next();
+        records.extend_from_slice(
+            format!(
+                "{{\"id\":{i:05},\"svc\":\"{}\",\"req\":\"{:016x}\",\"ms\":{:03},\"ok\":{}}}\n",
+                svcs[(r as usize) % svcs.len()],
+                r,
+                (r >> 16) % 500,
+                if r & 7 == 0 { "false" } else { "true" }
+            )
+            .as_bytes(),
+        );
+    }
+
+    let mut binary = Vec::with_capacity(40 * 1024);
+    for i in 0..1024u32 {
+        binary.extend_from_slice(b"HDR\0");
+        binary.extend_from_slice(&i.to_le_bytes());
+        for _ in 0..24 {
+            binary.push((next() & 0xff) as u8);
+        }
+        binary.extend_from_slice(&[0u8; 8]);
+    }
+
+    // Dictionary with shared Huffman tree covering the record alphabet.
+    let mut table = [0u8; 128];
+    let set = |t: &mut [u8; 128], sym: u8, len: u8| {
+        t[usize::from(sym) / 2] |= len << (4 * (sym % 2));
+    };
+    set(&mut table, b' ', 1);
+    for b in b'0'..=b'3' {
+        set(&mut table, b, 4);
+    }
+    for b in b'a'..=b'h' {
+        set(&mut table, b, 5);
+    }
+    let alphabet = b"    0123abcdefgh";
+    let dict_content: Vec<u8> = (0..MIN_SEED_DICTIONARY + 512)
+        .map(|_| alphabet[(next() as usize) % alphabet.len()])
+        .collect();
+    let dict_with_tree = zxd_with_tree(&dict_content, &table);
+    let dict_plain = dictionary(31415, MIN_SEED_DICTIONARY + 256);
+
+    let dict_input: Vec<u8> = (0..40_000)
+        .map(|i| alphabet[(i * 7 + (i / 13)) % alphabet.len()])
+        .collect();
+
+    let all_pricing = [DensePricing::Flat, DensePricing::Adaptive, DensePricing::AdaptiveTokens];
+
+    for (label, sample, dict) in [
+        ("text", &text[..], None),
+        ("records", &records[..], None),
+        ("binary", &binary[..], None),
+        ("dict_plain", &records[..], Some(&dict_plain)),
+        ("dict_tree", &dict_input[..], Some(&dict_with_tree)),
+    ] {
+        for pricing in all_pricing {
+            let opt = EncodeOptions {
+                mode: Mode::Dense,
+                dense_pricing: pricing,
+                dictionary: dict,
+                ..Default::default()
+            };
+            let mut first = Vec::new();
+            let mut second = Vec::new();
+            let mut enc = crate::Encoder::default();
+            enc.encode(sample, &mut first, opt).unwrap();
+            enc.encode(sample, &mut second, opt).unwrap();
+            assert_eq!(first, second, "non-deterministic for {label} {pricing:?}");
+
+            let mut decoded = Vec::new();
+            crate::decode(
+                &first[..],
+                &mut decoded,
+                crate::DecodeOptions {
+                    dictionaries: dict.map_or(&[], std::slice::from_ref),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(decoded, sample, "roundtrip mismatch for {label} {pricing:?}");
+        }
+    }
+
+    // Mode::Split and Mode::Packed must ignore dense_pricing completely.
+    for mode in [Mode::Split, Mode::Packed] {
+        let mut baseline = Vec::new();
+        crate::encode(
+            &records[..],
+            &mut baseline,
+            EncodeOptions {
+                mode,
+                dense_pricing: DensePricing::Flat,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        for pricing in [DensePricing::Adaptive, DensePricing::AdaptiveTokens] {
+            let mut other = Vec::new();
+            crate::encode(
+                &records[..],
+                &mut other,
+                EncodeOptions {
+                    mode,
+                    dense_pricing: pricing,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(other, baseline, "dense_pricing affected {mode:?} ({pricing:?})");
+        }
+    }
+}
+
+#[test]
+fn dense_pricing_seeded_matches_unseeded_for_all_variants() {
+    use crate::DensePricing;
+
+    let mut table = [0u8; 128];
+    let set = |t: &mut [u8; 128], sym: u8, len: u8| {
+        t[usize::from(sym) / 2] |= len << (4 * (sym % 2));
+    };
+    set(&mut table, b' ', 1);
+    for b in b'0'..=b'3' {
+        set(&mut table, b, 4);
+    }
+    for b in b'a'..=b'h' {
+        set(&mut table, b, 5);
+    }
+    let alphabet = b"    0123abcdefgh";
+    let mut seed = 0xabcd_ef01_2345_6789u64;
+    let content: Vec<u8> = (0..MIN_SEED_DICTIONARY + 512)
+        .map(|_| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            alphabet[(seed as usize) % alphabet.len()]
+        })
+        .collect();
+
+    for pricing in [DensePricing::Flat, DensePricing::Adaptive, DensePricing::AdaptiveTokens] {
+        let dict = zxd_with_tree(&content, &table);
+        let mut cached = BlockEncoder::default();
+        let mut unseeded = BlockEncoder::default();
+        for (index, len) in [(0, 2048), (FIRST_SEEDED_INDEX, 4096), (FIRST_SEEDED_INDEX + 1, 8192)] {
+            let mut plain: Vec<u8> = (0..len)
+                .map(|i| alphabet[(i * 11 + index as usize * 5) % alphabet.len()])
+                .collect();
+            plain[16..80].copy_from_slice(&content[content.len() - 64..]);
+            let opt = EncodeOptions {
+                block_log: 14,
+                mode: Mode::Dense,
+                dense_pricing: pricing,
+                dictionary: Some(&dict),
+                ..Default::default()
+            };
+            let actual = cached.encode(&plain, opt, index);
+            let expected = unseeded.encode(&plain, EncodeOptions { block_log: 19, ..opt }, index);
+            assert_eq!(
+                (actual.kind, actual.payload, actual.checksum),
+                (expected.kind, expected.payload, expected.checksum),
+                "pricing={pricing:?} index={index} len={len}"
+            );
+        }
+        assert!(dict.dense_seed.get().is_some(), "expected seed for {pricing:?}");
+    }
+}
+
+#[test]
+fn dense_token_cost_estimator_handles_empty_raw_skewed_and_unseen() {
+    // Empty frequency table falls back to initial token cost.
+    let empty = [0usize; 256];
+    let init = dense_match::token_costs_from_freq(&empty, 0, 132, 4);
+    assert!(init.iter().all(|&c| c == 5 << dense_match::COST_SHIFT));
+
+    // Too few tokens for inline Huffman fall back to raw 8 bits.
+    let mut small = [0usize; 256];
+    small[0] = 100;
+    assert_eq!(
+        dense_match::token_costs_from_freq(&small, 100, 132, 4),
+        [dense_match::RAW_LITERAL_COST; 256]
+    );
+
+    // Uniform tokens across all 256 values fall back to raw 8 bits.
+    let uniform = [16usize; 256];
+    assert_eq!(
+        dense_match::token_costs_from_freq(&uniform, 16 * 256, 132, 4),
+        [dense_match::RAW_LITERAL_COST; 256]
+    );
+
+    // Skewed token frequencies price common tokens below raw and unseen tokens at least raw (up to 11 bits).
+    let mut skewed = [0usize; 256];
+    skewed[0x00] = 2048;
+    skewed[0x10] = 1024;
+    skewed[0x21] = 512;
+    skewed[0xff] = 1;
+    let costs = dense_match::token_costs_from_freq(&skewed, 3585, 132, 4);
+    assert!(costs[0x00] < costs[0x10]);
+    assert!(costs[0x10] < costs[0x21]);
+    assert!(costs[0x21] < dense_match::RAW_LITERAL_COST);
+    assert_eq!(costs[0xff], dense_match::MAX_LITERAL_COST);
+    // Unseen token must not be priced cheaper than raw or rare seen tokens.
+    assert!(costs[0x77] >= dense_match::RAW_LITERAL_COST);
+    assert!(costs[0x77] <= dense_match::MAX_LITERAL_COST);
+    assert_eq!(costs[0x77], dense_match::MAX_LITERAL_COST);
 }
