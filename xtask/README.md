@@ -20,6 +20,7 @@ cargo xtask <task> [options]
 | `bench` | Run Criterion for one backend — `native` or `component` (`--variant` for the guest ISA); pass Criterion arguments after `--` |
 | `compare` | Time one exact case end to end: native reusable buffers, native one-shot, then the component (default case `upstream-l7/decode`) |
 | `perf` | Capture one exact Criterion case with Linux `perf` |
+| `release` | Local release workflow backed by `rolling-plz`: `check`, `prepare`, and `publish` (see below) |
 
 ## The interop gate
 
@@ -33,6 +34,20 @@ cargo xtask interop /path/to/c-zxc /path/to/zxcide   # supply prebuilt binaries
 cargo xtask interop --ref-rev <SHA> --ref-repo /path/to/zxc  # test another upstream C commit
 cargo xtask interop --parallel-backend flume # cross-check one parallel transport
 ```
+
+## Local releases (`rolling-plz`)
+
+`cargo xtask release` wraps [`rolling-plz`](https://crates.io/crates/rolling-plz) (`cargo install --locked rolling-plz`) and [`rolling-plz.toml`](../rolling-plz.toml) for local sparse rolling releases with a manual changelog review step:
+
+```sh
+cargo xtask release prepare                  # run `rolling-plz update` and list changelogs vs. manifest bumps
+# review / edit crates/*/CHANGELOG.md, then commit changelogs separately from version bumps
+cargo xtask release check                    # fmt, clippy, strict rustdoc, tests, and `cargo publish --workspace --dry-run`
+jj bookmark set main -r @- && jj git push --bookmark main
+cargo xtask release publish                  # verify, tag, push tags, publish to crates.io, and create GitHub Releases
+```
+
+`publish` resolves `GIT_TOKEN` from `GIT_TOKEN`, `GITHUB_TOKEN`, or `gh auth token`, refuses to publish when `HEAD` does not match `origin/main`, and accepts `--dry-run`, `--no-verify`, `--allow-dirty`, and `--skip-checks`.
 
 ## Environment
 

@@ -1,6 +1,6 @@
 //! Workspace automation: pinned-C interop cross-checks, Criterion benchmarks,
 //! WebAssembly component builds and validation, profiling captures, the
-//! byte-movement ledger, and libFuzzer smoke runs.
+//! byte-movement ledger, libFuzzer smoke runs, and local `rolling-plz` releases.
 
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, ValueEnum};
@@ -14,6 +14,7 @@ use std::{
 use xshell::{Shell, cmd};
 mod interop;
 mod ledger;
+mod release;
 mod scorecard;
 mod smoke;
 
@@ -159,6 +160,11 @@ enum Task {
         /// Retain optimized debug info and collect DWARF call stacks.
         #[arg(long)]
         dwarf: bool,
+    },
+    /// Local release workflow backed by `rolling-plz` (check, prepare, publish).
+    Release {
+        #[command(subcommand)]
+        action: release::ReleaseCmd,
     },
 }
 
@@ -314,6 +320,7 @@ fn main() -> Result<()> {
             seconds,
             dwarf,
         } => perf(&sh, target, backend, &case, seconds, dwarf),
+        Task::Release { action } => release::run(&sh, action),
     }
 }
 
