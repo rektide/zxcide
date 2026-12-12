@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.2.0] - 2026-12-11
+## [0.2.0] - 2026-12-12
 
 ### Added
 
@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Update `zxcide` dependency to `0.2.0`, supporting `DensePricing`, `favor_decode_speed`, and `Mode::Dense` dictionary seeding and pricing improvements.
+- Update `zxcide` dependency to `0.2.0`, supporting `DensePricing` (defaulting to `AdaptiveTokens`), `favor_decode_speed`, and `Mode::Dense` dictionary seeding and parser speedups.
 - Enable `merge-simd` by default for runtime-dispatched SIMD decode acceleration (opt out with `default-features = false` for a pure scalar build).
 - Set minimum supported Rust version (`rust-version`) to `1.89`, add `[package.metadata.docs.rs]`, include `LICENSE` in the crate tarball, exclude workspace-external integration tests so unpacked tarballs build standalone, and update `README.md` with badges and absolute links.
 - Switch to an explicit package version in `Cargo.toml` for sparse rolling releases.

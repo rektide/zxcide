@@ -7,11 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.2.0] - 2026-12-11
+## [0.2.0] - 2026-12-12
 
 ### Added
 
-- Add `DensePricing` (`Flat`, `Adaptive` [default], `AdaptiveTokens`) on `EncodeOptions` (re-exported from `zxcide`) to choose between constant-cost DP, per-byte literal entropy pricing, and joint literal + token PivCo-Huffman cost estimation in `Mode::Dense`.
+- Add `DensePricing` (`Flat`, `Adaptive`, `AdaptiveTokens` [default]) on `EncodeOptions` (re-exported from `zxcide`) to choose between constant-cost DP, per-byte literal entropy pricing, and joint literal + token PivCo-Huffman cost estimation in `Mode::Dense`.
 - Add `EncodeOptions::favor_decode_speed: Option<u8>` (`1..=100`, validated at `EncodeFrame::start`) for budget-enforced SPL match splitting in `Mode::Split` and `Mode::Dense`.
 - Add frame and dictionary isolation regression tests covering multi-frame reuse and mixed-dictionary archives.
 
@@ -24,10 +24,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Performance
 
-- Replace hardcoded flat literal costs in `Mode::Dense` with deterministic pure-integer per-byte literal entropy pricing (`Adaptive`) and joint literal + token PivCo-Huffman pricing (`AdaptiveTokens`, reducing archive sizes by 0.24%–4.49% vs `Flat` and 0.27%–1.80% vs `Adaptive` across tested Silesia and JSON corpora).
+- Replace hardcoded flat literal costs in `Mode::Dense` with deterministic pure-integer joint literal + token PivCo-Huffman pricing (`AdaptiveTokens` [default], reducing archive sizes by 0.24%–4.49% vs `Flat` and 0.27%–1.80% vs `Adaptive` across tested Silesia and JSON corpora) and per-byte literal entropy pricing (`Adaptive`).
+- Speed up `Mode::Dense` match search and DP relaxation by ~20% (1.25x faster across 13 Silesia and JSON corpora, with exact bit-for-bit archive parity) via SoA DP state with branchless `select_unpredictable` updates, piecewise-constant overflow segments, bounds-check-free fixed-size slice views, inline XOR/ctz match extension, and removing `#[cold]`/`#[inline(never)]` from hot match helpers.
 - Warm dictionary hash-table seeds across calls, add `Mode::Dense` dictionary seeding, and reuse history prefix buffers while preserving seeded/unseeded and serial/parallel byte parity.
 - Share fast XOR match extension across `Mode::Split`, `Mode::Packed`, and `Mode::Dense`.
 
 ### Fixed
 
 - Cap per-match inline piece count during `favor_decode_speed` SPL match splitting to bound worst-case sequence expansion.
+
+### Documentation
+
+- Expand rustdoc on `Mode`, `DensePricing` selection, `favor_decode_speed`, and `#![forbid(unsafe_code)]` invariants, and document internal `Mode::Dense` parser architecture.
