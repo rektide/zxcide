@@ -15,7 +15,7 @@ Pinned reference: **[hellobertrand/zxc](https://github.com/hellobertrand/zxc) at
 - **Three encoder policies:** `split` (default), `packed`, and `dense` (deeper match search with size-priced raw, RLE, and PivCo sections), all falling back to RAW whenever compression would expand a block.
 - **O(1) random access:** `--seekable` frames and `zxcide-seek` read arbitrary plaintext byte ranges across concatenated archives without decoding untouched blocks.
 - **Deterministic bounded parallelism:** `zxcide-parallel` runs ordered multi-worker encode and decode pipelines with bounded in-flight block slots, producing byte-identical archives regardless of worker count or transport.
-- **WebAssembly (npm & zero-import WIT Component):** Plain ESM [`zxcide`](packages/zxcide/README.md) npm package (`+simd128`) and standalone `rektide:zxcide` WIT component (`ghcr.io/rektide/zxcide`) shipped in scalar, SIMD128, and relaxed-SIMD builds.
+- **WebAssembly (npm & zero-import WIT Component):** Plain ESM [`zxcide-wasm`](packages/zxcide/README.md) npm package (`+simd128`) and standalone `rektide:zxcide` WIT component (`ghcr.io/rektide/zxcide`) shipped in scalar, SIMD128, and relaxed-SIMD builds.
 - **Cross-checked against upstream C:** Guarded by the vendored v9 conformance corpus, bidirectional C oracle interop, seeded generated-case suites, Linux ARM64/RISC-V QEMU CI, and `cargo-fuzz` targets.
 
 ## Workspace crates
@@ -26,7 +26,7 @@ Pinned reference: **[hellobertrand/zxc](https://github.com/hellobertrand/zxc) at
 | `zxcide-seek` | [`crates/seek`](crates/seek) | Positioned `ReadAt` random-access reader (`Archive`, `FileSource`) for seekable single and concatenated frames |
 | `zxcide-parallel` | [`crates/parallel`](crates/parallel) | Bounded, ordered multi-worker streaming driver (Crossbeam default; optional Flume, Kanal, Crossfire, Rayon) |
 | `zxcide-cli` | [`crates/cli`](crates/cli) | `zxcide` CLI binary (`encode`, `decode`, `test`, `info`, `range`) |
-| `zxcide-wasm` | [`crates/wasm`](crates/wasm) | `wasm-bindgen` (`+simd128`) adapter backing the [`zxcide`](packages/zxcide) npm package |
+| `zxcide-wasm` | [`crates/wasm`](crates/wasm) | `wasm-bindgen` (`+simd128`) adapter backing the [`zxcide-wasm`](packages/zxcide) npm package |
 | `zxcide-component` | [`crates/component`](crates/component) | WebAssembly Component Model wrapper implementing [`rektide:zxcide`](crates/component/wit/world.wit) |
 | `xtask` | [`xtask`](xtask) | Dev automation for C interop, benchmarks, WASM/component builds, profiling, fuzz smoke runs, and releases |
 
@@ -166,7 +166,7 @@ Build with `--no-default-features` (or `default-features = false` in `Cargo.toml
 
 ## WebAssembly (npm package & WIT component)
 
-- **npm package (`zxcide`):** Plain ESM (`+simd128`, Node.js, browsers, Vite/Webpack/esbuild, Deno, Bun, Cloudflare Workers) with TypeScript declarations in [`packages/zxcide`](packages/zxcide/README.md).
+- **npm package (`zxcide-wasm`):** Plain ESM (`+simd128`, Node.js, browsers, Vite/Webpack/esbuild, Deno, Bun, Cloudflare Workers) with TypeScript declarations in [`packages/zxcide`](packages/zxcide/README.md).
 - **WIT Component (`rektide:zxcide`):** Zero-import Component Model artifact published to `ghcr.io/rektide/zxcide` via `wkg oci push` (see [`PUBLISHING.md`](PUBLISHING.md)), or built locally:
 
 ```sh

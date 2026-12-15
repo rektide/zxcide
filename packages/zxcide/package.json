@@ -1,5 +1,5 @@
 {
-  "name": "zxcide",
+  "name": "zxcide-wasm",
   "version": "0.3.0",
   "description": "Fast, safe WebAssembly ZXC v9 lossless compression, decompression, archive inspection, seekable range extraction, and .zxd v2 dictionaries (+simd128).",
   "license": "BSD-3-Clause",
@@ -7,7 +7,7 @@
   "sideEffects": false,
   "repository": {
     "type": "git",
-    "url": "https://github.com/rektide/zxcide.git",
+    "url": "git+https://github.com/rektide/zxcide.git",
     "directory": "packages/zxcide"
   },
   "keywords": [

@@ -1,4 +1,4 @@
-# `zxcide`
+# `zxcide-wasm`
 
 Fast, safe WebAssembly (`+simd128`) encoder, decoder, archive inspector, and O(1) seekable range reader for the [ZXC v9 lossless compression format](https://github.com/hellobertrand/zxc) — built from the pure safe Rust [`zxcide`](https://github.com/rektide/zxcide) codec with zero runtime dependencies.
 
@@ -9,13 +9,13 @@ Fast, safe WebAssembly (`+simd128`) encoder, decoder, archive inspector, and O(1
 ## Installation
 
 ```sh
-npm install zxcide
+npm install zxcide-wasm
 ```
 
 ## Quick start
 
 ```js
-import { init, encode, decode, inspect, extractRange } from "zxcide";
+import { init, encode, decode, inspect, extractRange } from "zxcide-wasm";
 
 await init();
 
@@ -41,7 +41,7 @@ const restored = decode(archive, { maxOutputSize: 1024 * 1024 });
 ## Reusable handles & dictionaries
 
 ```js
-import { init, Dictionary, Encoder, Decoder } from "zxcide";
+import { init, Dictionary, Encoder, Decoder } from "zxcide-wasm";
 
 await init();
 
@@ -66,8 +66,8 @@ try {
 `init()` loads `dist/zxcide_wasm_bg.wasm` automatically in Node.js (via `node:fs/promises`) and browsers/bundlers (via `import.meta.url`). For edge runtimes that bundle `.wasm` imports directly:
 
 ```js
-import wasmModule from "zxcide/wasm";
-import { init, encode, decode } from "zxcide";
+import wasmModule from "zxcide-wasm/wasm";
+import { init, encode, decode } from "zxcide-wasm";
 
 await init(wasmModule);
 ```

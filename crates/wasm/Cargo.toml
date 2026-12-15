@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "WebAssembly (wasm-bindgen) bindings backing the zxcide npm package."
+description = "WebAssembly (wasm-bindgen) bindings backing the zxcide-wasm npm package."
 
 [lib]
 crate-type = ["cdylib"]

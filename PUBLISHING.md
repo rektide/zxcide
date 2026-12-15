@@ -1,7 +1,7 @@
 ---
 type: Guide
 title: Publishing zxcide (Rust crates, npm WASM, and WIT Component)
-description: Prepare a lockstep release with rolling-plz and cargo xtask release, then publish the Rust crates, GitHub Releases, npm zxcide package, and rektide:zxcide WIT component locally.
+description: Prepare a lockstep release with rolling-plz and cargo xtask release, then publish the Rust crates, GitHub Releases, npm zxcide-wasm package, and rektide:zxcide WIT component locally.
 resource: /PUBLISHING.md
 status: draft
 updated: { at: 2026-12-15, by: "model:google/gemini" }
@@ -15,7 +15,7 @@ sources:
 
 # Publishing zxcide
 
-Release `zxcide`, `zxcide-seek`, `zxcide-parallel`, `zxcide-cli`, the `zxcide`
+Release `zxcide`, `zxcide-seek`, `zxcide-parallel`, `zxcide-cli`, the `zxcide-wasm`
 npm package (`packages/zxcide`), and the `rektide:zxcide` WIT component in
 lockstep from a local checkout using `cargo xtask release` (backed by
 [`rolling-plz`](https://crates.io/crates/rolling-plz) and
@@ -123,7 +123,7 @@ This builds and verifies both artifacts locally (neither is committed to Git):
   component with embedded OCI metadata, validated via `wasm-tools` and
   end-to-end tested via `jco transpile` + `node` against Rust wire fixtures.
 
-## 5. Publish the `zxcide` npm package
+## 5. Publish the `zxcide-wasm` npm package
 
 Inspect the tarball contents before publishing (verifying `dist/` is included
 and `test/` is excluded):
