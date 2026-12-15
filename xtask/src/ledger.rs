@@ -27,7 +27,7 @@ fn interval(sh: &Shell, home: &Path, id: &str) -> Result<(f64, f64)> {
     ))
 }
 
-pub(super) fn run(sh: &Shell, target: &Path, component: bool) -> Result<()> {
+pub(super) fn run(sh: &Shell, target: &Path, version: &str, component: bool) -> Result<()> {
     let out = tempfile::Builder::new().prefix("ledger-").tempdir_in(target)?.keep();
     let home = out.join("criterion");
     sh.set_var("CRITERION_HOME", &home);
@@ -56,7 +56,7 @@ pub(super) fn run(sh: &Shell, target: &Path, component: bool) -> Result<()> {
             .read_binary_file("tests/conformance/v9/valid/spl_pivco_wide_l7.zxc")?
             .len();
         for (backend, prefix) in [(Backend::Native, "oneshot"), (Backend::Component, "component")] {
-            let bench = build_bench(sh, target, backend, BenchMode::Timing)?;
+            let bench = build_bench(sh, target, version, backend, BenchMode::Timing)?;
             let id = format!("{prefix}/upstream-l7/decode");
             cmd!(sh, "{bench} --bench --exact {id} {TIMING...}").run()?;
             let (lo, hi) = interval(sh, &home, &format!("{prefix}_upstream-l7/decode"))?;

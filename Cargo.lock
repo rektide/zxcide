@@ -2251,6 +2251,7 @@ dependencies = [
  "tempfile",
  "wait-timeout",
  "xshell",
+ "zxcide",
 ]
 
 [[package]]

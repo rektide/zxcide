@@ -17,6 +17,7 @@ mod ledger;
 mod release;
 mod scorecard;
 mod smoke;
+mod wasm;
 
 #[derive(Clone, Copy, ValueEnum, PartialEq, Eq)]
 enum Backend {
@@ -161,6 +162,11 @@ enum Task {
         #[arg(long)]
         dwarf: bool,
     },
+    /// Build and test the npm WASM bundle and `rektide:zxcide` WIT component (+simd128).
+    Wasm {
+        #[command(subcommand)]
+        action: wasm::WasmAction,
+    },
     /// Local release workflow backed by `rolling-plz` (check, prepare, publish).
     Release {
         #[command(subcommand)]
@@ -177,7 +183,8 @@ fn main() -> Result<()> {
     if let Some(path) = env::var_os("CARGO_TARGET_DIR") {
         sh.set_var("CARGO_TARGET_DIR", std::path::absolute(path)?);
     }
-    sh.change_dir(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap());
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    sh.change_dir(workspace);
     let metadata = cmd!(sh, "cargo metadata --locked --no-deps --format-version 1").read()?;
     let metadata: Value = serde_json::from_str(&metadata)?;
     let target = Path::new(
@@ -222,7 +229,10 @@ fn main() -> Result<()> {
             Ok(())
         }
         Task::Scorecard { args } => scorecard::run(&args),
-        Task::Ledger { component } => ledger::run(&sh, target, component),
+        Task::Ledger { component } => {
+            let version = wasm::workspace_version(&metadata)?;
+            ledger::run(&sh, target, &version, component)
+        }
         Task::FuzzSmoke { runs } => smoke::fuzz(&sh, target, runs),
         Task::Tracy { capture, repeats, port } => smoke::tracy(&sh, target, &capture, repeats, port),
         Task::Interop {
@@ -276,13 +286,14 @@ fn main() -> Result<()> {
             interop::generated::check(&sh, target, &c, &rust, seed, indices, parallel_backend.as_deref())
         }
         Task::Component { variant, all } => {
+            let version = wasm::workspace_version(&metadata)?;
             let one = [variant.unwrap_or(Guest::Scalar)];
             for &v in if all {
                 &[Guest::Scalar, Guest::Simd128, Guest::RelaxedSimd][..]
             } else {
                 &one
             } {
-                println!("{}", build_component(&sh, target, false, v)?.display());
+                println!("{}", build_component(&sh, target, &version, false, v)?.display());
             }
             Ok(())
         }
@@ -291,9 +302,11 @@ fn main() -> Result<()> {
                 backend == Backend::Component || variant.is_none(),
                 "--variant selects a Wasm component"
             );
+            let version = wasm::workspace_version(&metadata)?;
             let bench = build_bench_variant(
                 &sh,
                 target,
+                &version,
                 backend,
                 BenchMode::Timing,
                 variant.unwrap_or(Guest::Scalar),
@@ -302,8 +315,9 @@ fn main() -> Result<()> {
             Ok(())
         }
         Task::Compare { case, args } => {
-            let native = build_bench(&sh, target, Backend::Native, BenchMode::Timing)?;
-            let component = build_bench(&sh, target, Backend::Component, BenchMode::Timing)?;
+            let version = wasm::workspace_version(&metadata)?;
+            let native = build_bench(&sh, target, &version, Backend::Native, BenchMode::Timing)?;
+            let component = build_bench(&sh, target, &version, Backend::Component, BenchMode::Timing)?;
             for (bench, id) in [
                 (&native, case.clone()),
                 (&native, format!("oneshot/{case}")),
@@ -319,12 +333,16 @@ fn main() -> Result<()> {
             case,
             seconds,
             dwarf,
-        } => perf(&sh, target, backend, &case, seconds, dwarf),
-        Task::Release { action } => release::run(&sh, action),
+        } => {
+            let version = wasm::workspace_version(&metadata)?;
+            perf(&sh, target, &version, backend, &case, seconds, dwarf)
+        }
+        Task::Wasm { action } => wasm::run(&sh, workspace, target, &metadata, action),
+        Task::Release { action } => release::run(&sh, workspace, target, &metadata, action),
     }
 }
 
-fn build_component(sh: &Shell, target: &Path, dwarf: bool, guest: Guest) -> Result<PathBuf> {
+fn build_component(sh: &Shell, target: &Path, version: &str, dwarf: bool, guest: Guest) -> Result<PathBuf> {
     let profile = if dwarf { "profiling" } else { "release" };
     let (filename, features, validation) = match guest {
         Guest::Scalar => ("zxcide.wasm", "-simd128,-relaxed-simd", "-simd,-relaxed-simd"),
@@ -338,7 +356,7 @@ fn build_component(sh: &Shell, target: &Path, dwarf: bool, guest: Guest) -> Resu
     let extra = if guest == Guest::Scalar {
         &[][..]
     } else {
-        &["--features", "zxcide/merge-simd"][..]
+        &["--features", "merge-simd"][..]
     };
     cmd!(
         sh,
@@ -352,7 +370,10 @@ fn build_component(sh: &Shell, target: &Path, dwarf: bool, guest: Guest) -> Resu
         .join("zxcide_component.wasm");
     let out = sh.create_dir(target.join(if dwarf { "profiling/component" } else { "component" }))?;
     let component = out.join(filename);
-    cmd!(sh, "wasm-tools component new {core} -o {component}").run()?;
+    let untagged = out.join(format!("{filename}.untagged"));
+    cmd!(sh, "wasm-tools component new {core} -o {untagged}").run()?;
+    wasm::add_component_metadata(sh, &untagged, &component, version)?;
+    let _ = std::fs::remove_file(&untagged);
     cmd!(sh, "wasm-tools validate --features={validation} {component}").run()?;
     if guest != Guest::Scalar {
         let op = if guest == Guest::Simd128 {
@@ -368,16 +389,23 @@ fn build_component(sh: &Shell, target: &Path, dwarf: bool, guest: Guest) -> Resu
             "expected {op} in {filename}"
         );
     }
-    sh.copy_file("crates/component/wit/codec.wit", out.join("codec.wit"))?;
+    sh.copy_file("crates/component/wit/world.wit", out.join("world.wit"))?;
     sh.copy_file("LICENSE", out.join("LICENSE"))?;
     Ok(component)
 }
 
-fn build_bench(sh: &Shell, target: &Path, backend: Backend, mode: BenchMode) -> Result<PathBuf> {
-    build_bench_variant(sh, target, backend, mode, Guest::Scalar)
+fn build_bench(sh: &Shell, target: &Path, version: &str, backend: Backend, mode: BenchMode) -> Result<PathBuf> {
+    build_bench_variant(sh, target, version, backend, mode, Guest::Scalar)
 }
 
-fn build_bench_variant(sh: &Shell, target: &Path, backend: Backend, mode: BenchMode, guest: Guest) -> Result<PathBuf> {
+fn build_bench_variant(
+    sh: &Shell,
+    target: &Path,
+    version: &str,
+    backend: Backend,
+    mode: BenchMode,
+    guest: Guest,
+) -> Result<PathBuf> {
     let mut build = cmd!(
         sh,
         "cargo bench --locked --no-run --message-format=json-render-diagnostics"
@@ -389,7 +417,7 @@ fn build_bench_variant(sh: &Shell, target: &Path, backend: Backend, mode: BenchM
     build = match backend {
         Backend::Native => build.args(["-p", "zxcide"]),
         Backend::Component => {
-            sh.set_var("ZXCIDE_COMPONENT", build_component(sh, target, dwarf, guest)?);
+            sh.set_var("ZXCIDE_COMPONENT", build_component(sh, target, version, dwarf, guest)?);
             build.args([
                 "-p",
                 "zxcide-component",
@@ -424,8 +452,16 @@ fn check_case(sh: &Shell, bench: &Path, case: &str) -> Result<()> {
     Ok(())
 }
 
-fn perf(sh: &Shell, target: &Path, backend: Backend, case: &str, seconds: NonZeroU32, dwarf: bool) -> Result<()> {
-    let bench = build_bench(sh, target, backend, BenchMode::Perf { dwarf })?;
+fn perf(
+    sh: &Shell,
+    target: &Path,
+    version: &str,
+    backend: Backend,
+    case: &str,
+    seconds: NonZeroU32,
+    dwarf: bool,
+) -> Result<()> {
+    let bench = build_bench(sh, target, version, backend, BenchMode::Perf { dwarf })?;
     let id = match backend {
         Backend::Native => case.to_owned(),
         Backend::Component => format!("component/{case}"),

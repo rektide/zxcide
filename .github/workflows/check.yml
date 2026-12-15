@@ -10,8 +10,8 @@ jobs:
       - run: rustup update stable && rustup default stable && rustup target add wasm32-unknown-unknown
       - uses: taiki-e/install-action@v2
         with:
-          tool: wasm-tools@1.245.1
-      - run: cargo clippy --locked -p zxcide-component --target wasm32-unknown-unknown -- -D warnings
+          tool: wasm-tools@1.263.0
+      - run: cargo clippy --locked -p zxcide-wasm -p zxcide-component --features zxcide-component/merge-simd --target wasm32-unknown-unknown -- -D warnings
       - run: RUSTDOCFLAGS="-D rustdoc::all" cargo doc --no-deps --locked -p zxcide-component --target wasm32-unknown-unknown
       - name: Exercise all release variants through the same WIT API
         run: |
@@ -33,17 +33,17 @@ jobs:
       - run: cargo fmt --all --check && cargo clippy --locked --all-targets --all-features -- -D warnings
       - name: Deny rustdoc warnings
         run: |
-          RUSTDOCFLAGS="-D rustdoc::all" cargo doc --no-deps --locked --workspace --exclude zxcide-component
-          RUSTDOCFLAGS="-D rustdoc::all" cargo doc --no-deps --locked --workspace --exclude zxcide-component --all-features
+          RUSTDOCFLAGS="-D rustdoc::all" cargo doc --no-deps --locked --workspace --exclude zxcide-component --exclude zxcide-wasm
+          RUSTDOCFLAGS="-D rustdoc::all" cargo doc --no-deps --locked --workspace --exclude zxcide-component --exclude zxcide-wasm --all-features
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest@0.9.122
       - run: |
-          cargo nextest run --locked --workspace
-          cargo test --doc --locked --workspace
+          cargo nextest run --locked --workspace --exclude zxcide-component --exclude zxcide-wasm
+          cargo test --doc --locked --workspace --exclude zxcide-component --exclude zxcide-wasm
           cargo nextest run --locked --no-default-features -p zxcide -p zxcide-seek -p zxcide-parallel -p zxcide-cli
-          cargo nextest run --locked --all-features
-          cargo test --doc --locked --all-features
+          cargo nextest run --locked --workspace --exclude zxcide-component --exclude zxcide-wasm --all-features
+          cargo test --doc --locked --workspace --exclude zxcide-component --exclude zxcide-wasm --all-features
       - name: Exercise all benchmark cases once
         run: ZXCIDE_BENCH_MODE=all cargo xtask bench native -- --test
       - name: Cross-check with the pinned upstream C binary
