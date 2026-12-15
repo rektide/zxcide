@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-15
+
+### Added
+
+- Ship lockstep WebAssembly deliverables backed by `zxcide` and `zxcide-seek`: the plain ESM `zxcide` npm package (`packages/zxcide`, `+simd128`) and the upgraded zero-import `rektide:zxcide` WIT component (`ghcr.io/rektide/zxcide:0.3.0`) exposing full `EncodeOptions`, archive `inspect`, seekable `extractRange`, `.zxd` v2 dictionaries, and reusable `Encoder`/`Decoder` workspaces.
+- Add `cargo xtask wasm build|test` (`wasm-bindgen`, `wasm-opt`, `wasm-tools`, `node --test`, and `jco` wire-parity checks), lockstep npm/WIT version syncing in `cargo xtask release`, `mise.toml` (`wkg`), and `PUBLISHING.md`.
+
 ## [0.2.0] - 2026-12-12
 
 ### Added

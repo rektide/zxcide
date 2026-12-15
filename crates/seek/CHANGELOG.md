@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-15
+
+### Changed
+
+- Lockstep `0.3.0` release alongside `zxcide` `0.3.0`, powering seekable archive inspection and `extractRange` in the `zxcide` npm WASM package and `rektide:zxcide` WIT component.
+
 ## [0.2.0] - 2026-12-12
 
 ### Added
