@@ -1,0 +1,142 @@
+package rektide:zxcide@0.2.0;
+
+interface types {
+  /// Encoder match-search policy and block layout.
+  enum mode {
+    split,
+    packed,
+    dense,
+  }
+
+  /// Literal and token cost model for `mode::dense` (ignored for `split`/`packed`).
+  enum dense-pricing {
+    flat,
+    adaptive,
+    adaptive-tokens,
+  }
+
+  /// Settings for encoding one ZXC v9 frame.
+  record encode-options {
+    /// Encoder policy (default: `split`).
+    mode: option<mode>,
+    /// Cost model for `dense` mode (default: `adaptive-tokens`).
+    dense-pricing: option<dense-pricing>,
+    /// log2 of uncompressed block size in bytes, `12..=21` (default: `19` = 512 KiB).
+    block-log: option<u8>,
+    /// Emit per-block RapidHash checksums and frame digest (default: `true`).
+    checksum: option<bool>,
+    /// Append a seek table for O(1) random access (default: `false`).
+    seekable: option<bool>,
+    /// Optional SPL match-splitting growth budget (`1..=100` percent, default: `none`).
+    favor-decode-speed: option<u8>,
+    /// Optional raw `.zxd` v2 dictionary bytes for this frame.
+    dictionary: option<list<u8>>,
+  }
+
+  /// Settings for decoding one or more concatenated ZXC v9 frames.
+  record decode-options {
+    /// Maximum total plaintext bytes across all frames (default: unlimited).
+    max-output-size: option<u64>,
+    /// Available `.zxd` v2 dictionaries, matched by ID on each frame.
+    dictionaries: list<list<u8>>,
+  }
+
+  /// Settings for extracting a plaintext byte range from a seekable archive.
+  record range-options {
+    /// Available `.zxd` v2 dictionaries, matched by ID on touched frames.
+    dictionaries: list<list<u8>>,
+  }
+
+  /// Metadata for one frame inside a ZXC v9 archive.
+  record frame-info {
+    plain-size: u64,
+    compressed-size: u64,
+    block-size: u32,
+    blocks: u64,
+    checksum: bool,
+    seekable: bool,
+    dictionary-id: option<u32>,
+  }
+
+  /// Metadata for a single or concatenated ZXC v9 archive.
+  record archive-info {
+    /// Total uncompressed size across all frames in bytes.
+    plain-size: u64,
+    /// True when every frame carries a validated seek table (supports `extract-range`).
+    seekable: bool,
+    /// Per-frame metadata in archive order.
+    frames: list<frame-info>,
+  }
+
+  /// Machine-readable error classification.
+  enum error-code {
+    invalid-option,
+    input-too-short,
+    bad-magic,
+    unsupported-version,
+    output-limit-exceeded,
+    dictionary-required,
+    invalid-dictionary,
+    checksum-mismatch,
+    not-seekable,
+    corrupt-data,
+    unknown,
+  }
+
+  /// Structured codec error.
+  record codec-error {
+    code: error-code,
+    message: string,
+  }
+}
+
+interface codec {
+  use types.{
+    archive-info,
+    codec-error,
+    decode-options,
+    encode-options,
+    range-options,
+  };
+
+  /// Encode `input` into a single ZXC v9 frame.
+  encode: func(input: list<u8>, options: encode-options) -> result<list<u8>, codec-error>;
+
+  /// Decode one or more concatenated ZXC v9 frames.
+  decode: func(archive: list<u8>, options: decode-options) -> result<list<u8>, codec-error>;
+
+  /// Inspect single or concatenated ZXC v9 archive metadata without decoding block payloads.
+  inspect: func(archive: list<u8>) -> result<archive-info, codec-error>;
+
+  /// Extract plaintext bytes `[start, start + length)` from a seekable ZXC v9 archive.
+  extract-range: func(
+    archive: list<u8>,
+    start: u64,
+    length: u64,
+    options: range-options,
+  ) -> result<list<u8>, codec-error>;
+
+  /// Validate a `.zxd` v2 dictionary and return its 32-bit ID.
+  dictionary-id: func(dictionary: list<u8>) -> result<u32, codec-error>;
+
+  /// Reusable encoder workspace retaining block scratch and an optional parsed dictionary.
+  resource encoder {
+    constructor(options: encode-options);
+    set-options: func(options: encode-options) -> result<_, codec-error>;
+    encode: func(input: list<u8>) -> result<list<u8>, codec-error>;
+    encode-with: func(input: list<u8>, options: encode-options) -> result<list<u8>, codec-error>;
+  }
+
+  /// Reusable decoder workspace retaining block scratch and optional parsed dictionaries.
+  resource decoder {
+    constructor(options: decode-options);
+    set-options: func(options: decode-options) -> result<_, codec-error>;
+    decode: func(archive: list<u8>) -> result<list<u8>, codec-error>;
+    decode-with: func(archive: list<u8>, options: decode-options) -> result<list<u8>, codec-error>;
+  }
+}
+
+world zxcide {
+  export types;
+  export codec;
+}

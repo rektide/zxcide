@@ -1,37 +1,35 @@
 # `zxcide-component` — WebAssembly Component
 
-A zero-host-import [Component Model](https://component-model.bytecodealliance.org/) wrapper around the core [`zxcide`](../codec/README.md) codec, implementing the [`zxcide:codec/buffers@0.1.0`](wit/codec.wit) WIT contract. Embedders get ZXC v9 encode/decode inside any Wasm runtime without C toolchains or native dynamic linking.
+A zero-host-import [Component Model](https://component-model.bytecodealliance.org/) wrapper around [`zxcide`](../codec/README.md) and [`zxcide-seek`](../seek/README.md), implementing the [`rektide:zxcide`](wit/world.wit) WIT contract. Embedders get ZXC v9 encode, decode, archive inspection, O(1) seekable range extraction, `.zxd` v2 dictionaries, and reusable encoder/decoder workspaces inside any Wasm runtime without C toolchains or native dynamic linking.
 
 The crate compiles to a `cdylib` for `wasm32-unknown-unknown`; off-wasm targets build empty, so the workspace stays buildable on any host.
 
 ## WIT contract
 
-Two exports, both buffering one full job in memory and handling **dictionary-free** archives:
+World `zxcide` exports two interfaces (`types` and `codec`) defined in [`wit/world.wit`](wit/world.wit):
 
-```wit
-package zxcide:codec@0.1.0;
+- One-shot functions:
+  - `encode(input, options)` — supports `mode` (`split`, `packed`, `dense`), `dense-pricing` (`flat`, `adaptive`, `adaptive-tokens`), `block-log` (`12..=21`), `checksum`, `seekable`, `favor-decode-speed` (`1..=100`), and optional `.zxd` v2 `dictionary`.
+  - `decode(archive, options)` — decodes single or concatenated frames with optional `max-output-size` cap and `dictionaries` list.
+  - `inspect(archive)` — returns per-frame and total archive metadata (`plain-size`, `seekable`, `frames`) without decoding block payloads.
+  - `extract-range(archive, start, length, options)` — O(1) plaintext range extraction on seekable archives via `zxcide-seek`.
+  - `dictionary-id(dictionary)` — validates a `.zxd` v2 dictionary and returns its 32-bit ID.
+- Reusable resources:
+  - `encoder` (`set-options`, `encode`, `encode-with`) — retains block scratch and a parsed dictionary across calls.
+  - `decoder` (`set-options`, `decode`, `decode-with`) — retains block scratch and parsed dictionaries across calls.
+- Structured errors: `codec-error { code: error-code, message: string }`.
 
-interface buffers {
-    enum mode { split, packed, dense }
+## Variants & OCI distribution
 
-    record encode-options {
-        mode: mode,
-        /// log2 of block size in bytes; valid range 12..21 inclusive.
-        block-log: u8,
-        checksum: bool,
-        seekable: bool,
-    }
+The default `+simd128` release component (`target/wasm-dist/zxcide-component.wasm`, with embedded OCI metadata) is built and end-to-end tested with `jco` via:
 
-    encode: func(plain: list<u8>, options: encode-options) -> result<list<u8>, string>;
-    decode: func(archive: list<u8>, max-output: u64) -> result<list<u8>, string>;
-}
+```sh
+cargo xtask wasm test
 ```
 
-`decode` limits the total plaintext bytes across all frames (`max-output`) and returns `err(string)` on codec failure. The full contract lives in [`wit/codec.wit`](wit/codec.wit).
+OCI registry publishing (`ghcr.io/rektide/zxcide:<version>`) uses `wkg oci push`; see [`PUBLISHING.md`](../../PUBLISHING.md).
 
-## Variants
-
-`cargo xtask component` builds release components into `target/component/`, all sharing the same WIT contract and license:
+To build all three ISA variants into `target/component/` (used by CI and Wasmtime benchmarks):
 
 | File | Required Wasm features |
 | --- | --- |
@@ -41,12 +39,9 @@ interface buffers {
 
 ```sh
 rustup target add wasm32-unknown-unknown
-cargo install --locked wasm-tools --version 1.245.1
-cargo xtask component --all                      # or --variant simd128 for one
-wasm-tools component wit target/component/zxcide.wasm   # inspect the contract
+cargo xtask component --all                              # or --variant simd128 for one
+wasm-tools component wit target/component/zxcide.wasm    # inspect the contract
 ```
-
-The component artifact is also attached to successful **Codec checks** CI runs.
 
 ## Host-side benchmarks
 
@@ -56,11 +51,11 @@ The `host-bench` feature (off-wasm only) runs Criterion against the component th
 cargo bench -p zxcide-component --features host-bench
 ```
 
-It reads the component from `ZXCIDE_COMPONENT` and honors `ZXCIDE_JITDUMP` for JIT dump capture; `host-perf` adds `wasmtime/profiling` for Linux `perf` work. See [benchmarking the component](../../doc/profiling/README.md#benchmark-the-component) for the full recipe, including Wasmtime measurement and `perf` JIT profiling, and [strict vs relaxed measurements](../../doc/profiling/pivco-merge.md#strict-vs-relaxed-wasm-components) for choosing between the SIMD variants.
+It reads the component from `ZXCIDE_COMPONENT` and honors `ZXCIDE_JITDUMP` for JIT dump capture; `host-perf` adds `wasmtime/profiling` for Linux `perf` work. See [benchmarking the component](../../doc/profiling/README.md#benchmark-the-component) for the full recipe.
 
 ## Notes
 
-- This crate is `publish = false`: it is distributed as built `.wasm` artifacts (CI or `cargo xtask component`), not through crates.io.
+- This crate is `publish = false`: it is distributed as built `.wasm` artifacts (`ghcr.io/rektide/zxcide`, CI, or `cargo xtask wasm build` / `cargo xtask component`), not through crates.io.
 - The component performs no host imports, so sandboxing policy (memory caps, fuel, epoch interruption) is entirely the embedder's to set.
 
 ## License

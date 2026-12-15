@@ -2,24 +2,29 @@
 name = "zxcide-component"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
 readme = "README.md"
 publish = false
+description = "Zero-import WebAssembly Component (WIT: rektide:zxcide) over zxcide and zxcide-seek."
 
 [lib]
 crate-type = ["cdylib"]
 
 [dependencies]
 zxcide = { workspace = true, default-features = false }
+zxcide-seek = { workspace = true, default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-wit-bindgen = { version = "0.63", default-features = false, features = ["macros", "realloc", "std"] }
+wit-bindgen = { workspace = true, default-features = false, features = ["macros", "realloc", "std"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 criterion = { version = "0.8", default-features = false, optional = true }
 wasmtime = { version = "46", default-features = false, features = ["component-model", "cranelift", "runtime", "std"], optional = true }
 
 [features]
+merge-simd = ["zxcide/merge-simd", "zxcide-seek/merge-simd"]
 host-bench = ["dep:criterion", "dep:wasmtime"]
 host-perf = ["host-bench", "wasmtime/profiling"]
 

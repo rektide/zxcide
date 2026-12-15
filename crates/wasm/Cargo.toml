@@ -1,0 +1,21 @@
+[package]
+name = "zxcide-wasm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "WebAssembly (wasm-bindgen) bindings backing the zxcide npm package."
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+default = ["merge-simd"]
+merge-simd = ["zxcide/merge-simd", "zxcide-seek/merge-simd"]
+
+[dependencies]
+wasm-bindgen = { workspace = true }
+zxcide = { workspace = true, default-features = false }
+zxcide-seek = { workspace = true, default-features = false }
