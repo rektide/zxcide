@@ -17,7 +17,7 @@ cargo xtask <task> [options]
 | `tracy` | Capture phase timings for repeated upstream wide-Huffman frames (capture path, `--repeats`, `--port`) |
 | `interop` | Cross-decode frozen fixtures and generated cases with the C and Rust CLIs (see below) |
 | `component` | Build, validate, and bundle the release Wasm component (`--variant`, `--all`) |
-| `wasm` | Build and test both the npm `zxcide` WASM bundle and the `rektide:zxcide` WIT component (`build`, `test`) |
+| `wasm` | Build, test, and OCI-push the npm `zxcide-wasm` WASM bundle and `rektide:zxcide` WIT component (`build`, `test`, `push`) |
 | `bench` | Run Criterion for one backend — `native` or `component` (`--variant` for the guest ISA); pass Criterion arguments after `--` |
 | `compare` | Time one exact case end to end: native reusable buffers, native one-shot, then the component (default case `upstream-l7/decode`) |
 | `perf` | Capture one exact Criterion case with Linux `perf` |

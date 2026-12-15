@@ -16,6 +16,11 @@ const WASM_TARGET: &str = "wasm32-unknown-unknown";
 const WASM_PROFILE: &str = "wasm-release";
 const SIMD128_RUSTFLAGS: &str = "-C target-feature=+simd128";
 const COMPONENT_FILENAME: &str = "zxcide-component.wasm";
+const OCI_AUTHOR: &str = "rektide";
+const OCI_REPO_URL: &str = "https://github.com/rektide/zxcide";
+const OCI_DOCS_URL: &str = "https://github.com/rektide/zxcide#readme";
+const OCI_LICENSE: &str = "BSD-3-Clause";
+const OCI_DESCRIPTION: &str = "Pure safe Rust WebAssembly component for ZXC v9 lossless compression, decompression, archive inspection, seekable range extraction, and .zxd v2 dictionaries (+simd128).";
 
 #[derive(Subcommand)]
 pub(crate) enum WasmAction {
@@ -37,6 +42,27 @@ pub(crate) enum WasmAction {
         #[arg(long)]
         skip_opt: bool,
     },
+    /// Push the built WIT component to an OCI registry (default: ghcr.io) with standard OCI annotations.
+    Push {
+        /// OCI registry host (default: ghcr.io).
+        #[arg(long, default_value = "ghcr.io")]
+        registry: String,
+        /// OCI namespace / owner (default: rektide).
+        #[arg(long, default_value = "rektide")]
+        namespace: String,
+        /// OCI package name (default: zxcide).
+        #[arg(long, default_value = "zxcide")]
+        package: String,
+        /// Tag to push (defaults to crate version, e.g. 0.3.0).
+        #[arg(long)]
+        tag: Option<String>,
+        /// Git revision to record in `org.opencontainers.image.revision` (defaults to HEAD).
+        #[arg(long, default_value = "HEAD")]
+        revision: String,
+        /// Print the exact reference and OCI annotations without pushing.
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 pub(crate) fn run(sh: &Shell, workspace: &Path, target: &Path, meta: &Value, action: WasmAction) -> Result<()> {
@@ -56,6 +82,25 @@ pub(crate) fn run(sh: &Shell, workspace: &Path, target: &Path, meta: &Value, act
             println!("All WASM npm + WIT component tests passed.");
             Ok(())
         }
+        WasmAction::Push {
+            registry,
+            namespace,
+            package,
+            tag,
+            revision,
+            dry_run,
+        } => push_oci(
+            sh,
+            workspace,
+            target,
+            meta,
+            &registry,
+            &namespace,
+            &package,
+            tag.as_deref(),
+            &revision,
+            dry_run,
+        ),
     }
 }
 
@@ -200,12 +245,20 @@ fn resolve_jco(sh: &Shell) -> Result<PathBuf> {
 }
 
 pub(crate) fn add_component_metadata(sh: &Shell, input: &Path, output: &Path, version: &str) -> Result<()> {
-    cmd!(
+    let revision = git_revision(sh, "HEAD").unwrap_or_default();
+    let mut meta_cmd = cmd!(
         sh,
-        "wasm-tools metadata add --name rektide:zxcide --version {version} --licenses BSD-3-Clause --source https://github.com/rektide/zxcide --description 'Pure safe Rust WebAssembly component for ZXC v9 lossless compression, decompression, archive inspection, seekable range extraction, and .zxd v2 dictionaries.' {input} -o {output}"
-    )
-    .run()
-    .context("wasm-tools metadata add failed")?;
+        "wasm-tools metadata add --name rektide:zxcide --version {version} --authors {OCI_AUTHOR} --licenses {OCI_LICENSE} --source {OCI_REPO_URL} --homepage {OCI_REPO_URL} --description {OCI_DESCRIPTION}"
+    );
+    if !revision.is_empty() {
+        meta_cmd = meta_cmd.arg("--revision").arg(&revision);
+    }
+    meta_cmd
+        .arg(input)
+        .arg("-o")
+        .arg(output)
+        .run()
+        .context("wasm-tools metadata add failed")?;
     Ok(())
 }
 
@@ -531,4 +584,121 @@ assert.throws(
 
     cmd!(sh, "node {runner_path}").run()?;
     Ok(())
+}
+
+fn git_revision(sh: &Shell, rev: &str) -> Result<String> {
+    Ok(cmd!(sh, "git rev-parse {rev}").quiet().read()?.trim().to_owned())
+}
+
+fn git_commit_created_rfc3339(sh: &Shell, rev: &str) -> Result<String> {
+    Ok(cmd!(sh, "git show -s --format=%cI {rev}")
+        .quiet()
+        .read()?
+        .trim()
+        .to_owned())
+}
+
+fn standard_oci_annotations(package: &str, version: &str, revision: &str, created: &str) -> Vec<(String, String)> {
+    vec![
+        ("org.opencontainers.image.title".into(), package.into()),
+        ("org.opencontainers.image.description".into(), OCI_DESCRIPTION.into()),
+        ("org.opencontainers.image.source".into(), OCI_REPO_URL.into()),
+        ("org.opencontainers.image.url".into(), OCI_REPO_URL.into()),
+        ("org.opencontainers.image.documentation".into(), OCI_DOCS_URL.into()),
+        ("org.opencontainers.image.version".into(), version.into()),
+        ("org.opencontainers.image.revision".into(), revision.into()),
+        ("org.opencontainers.image.created".into(), created.into()),
+        ("org.opencontainers.image.licenses".into(), OCI_LICENSE.into()),
+        ("org.opencontainers.image.vendor".into(), OCI_AUTHOR.into()),
+        ("org.opencontainers.image.authors".into(), OCI_AUTHOR.into()),
+    ]
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_oci(
+    sh: &Shell,
+    workspace: &Path,
+    target: &Path,
+    meta: &Value,
+    registry: &str,
+    namespace: &str,
+    package: &str,
+    tag_override: Option<&str>,
+    revision_spec: &str,
+    dry_run: bool,
+) -> Result<()> {
+    let version = workspace_version(meta)?;
+    check_or_sync_versions(workspace, &version, false)?;
+
+    let component_path = target.join("wasm-dist").join(COMPONENT_FILENAME);
+    ensure!(
+        component_path.exists(),
+        "WIT component missing at {} (run `cargo xtask wasm build` first)",
+        component_path.display()
+    );
+    cmd!(sh, "wasm-tools validate --features all {component_path}")
+        .quiet()
+        .run()
+        .context("wasm-tools validate failed before OCI push")?;
+
+    let revision =
+        git_revision(sh, revision_spec).with_context(|| format!("failed to resolve git revision `{revision_spec}`"))?;
+    let created = git_commit_created_rfc3339(sh, &revision)?;
+    let tag = tag_override.unwrap_or(&version);
+    let reference = format!("{registry}/{namespace}/{package}:{tag}");
+    let annotations = standard_oci_annotations(package, &version, &revision, &created);
+
+    println!("OCI reference: {reference}");
+    println!("Artifact:      {}", component_path.display());
+    println!("Author:        {OCI_AUTHOR}");
+    println!("Annotations:");
+    for (k, v) in &annotations {
+        println!("  {k}={v}");
+    }
+
+    if dry_run {
+        println!("Dry run: skipping `wkg oci push`.");
+        return Ok(());
+    }
+
+    let mut push = cmd!(sh, "wkg oci push --author {OCI_AUTHOR}");
+    for (k, v) in &annotations {
+        push = push.arg("--annotation").arg(format!("{k}={v}"));
+    }
+    push.arg(&reference)
+        .arg(&component_path)
+        .run()
+        .context("wkg oci push failed")?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn standard_oci_annotations_include_github_and_oci_fields() {
+        let anns = standard_oci_annotations(
+            "zxcide",
+            "0.3.0",
+            "669148eff04a12981db4d1dfe64d38deb8929713",
+            "2026-12-15T06:10:24-05:00",
+        );
+        let keys: Vec<&str> = anns.iter().map(|(k, _)| k.as_str()).collect();
+        for required in [
+            "org.opencontainers.image.title",
+            "org.opencontainers.image.description",
+            "org.opencontainers.image.source",
+            "org.opencontainers.image.url",
+            "org.opencontainers.image.documentation",
+            "org.opencontainers.image.version",
+            "org.opencontainers.image.revision",
+            "org.opencontainers.image.created",
+            "org.opencontainers.image.licenses",
+            "org.opencontainers.image.vendor",
+            "org.opencontainers.image.authors",
+        ] {
+            assert!(keys.contains(&required), "missing annotation {required}");
+        }
+    }
 }

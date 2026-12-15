@@ -155,16 +155,26 @@ gh auth refresh -h github.com -s write:packages
 gh auth token | docker login ghcr.io -u rektide --password-stdin
 ```
 
-Push the validated component (replace `0.3.0` with the release version):
+Push the validated component with the full standard OCI Image Spec
+(`org.opencontainers.image.*`) annotations (title, description, source, url,
+documentation, version, revision, created, licenses, vendor, authors):
 
 ```sh
-wkg oci push \
-  --annotation org.opencontainers.image.source=https://github.com/rektide/zxcide \
-  ghcr.io/rektide/zxcide:0.3.0 target/wasm-dist/zxcide-component.wasm
+cargo xtask wasm push --dry-run
+cargo xtask wasm push
 ```
 
-*(Alternatively, pass `WKG_OCI_USERNAME=rektide WKG_OCI_PASSWORD="$(gh auth token)"`
-directly to `wkg oci push` without touching `~/.docker/config.json`.)*
+*(Pass `--revision <commit>` if tagging a prior release commit, or pass
+`WKG_OCI_USERNAME=rektide WKG_OCI_PASSWORD="$(gh auth token)"` directly without
+touching `~/.docker/config.json`.)*
+
+Verify the live manifest, config, and payload:
+
+```sh
+oras manifest fetch --pretty ghcr.io/rektide/zxcide:0.3.0
+oras manifest fetch-config --pretty ghcr.io/rektide/zxcide:0.3.0
+```
 
 After the first push, mark the `zxcide` package **Public** in GitHub Packages
-settings so anonymous pulls succeed.
+settings (`https://github.com/users/rektide/packages/container/zxcide/settings`)
+so anonymous pulls succeed.

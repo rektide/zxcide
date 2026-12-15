@@ -549,9 +549,7 @@ fn prepare(
     println!("       cargo xtask release publish");
     println!("  5. Publish the npm package and WIT component (see PUBLISHING.md):");
     println!("       (cd packages/zxcide && npm pack --dry-run && npm publish --access public)");
-    println!(
-        "       wkg oci push --annotation org.opencontainers.image.source=https://github.com/rektide/zxcide ghcr.io/rektide/zxcide:{current_version} target/wasm-dist/zxcide-component.wasm"
-    );
+    println!("       cargo xtask wasm push --dry-run && cargo xtask wasm push");
     Ok(())
 }
 
@@ -651,9 +649,7 @@ fn publish(
         println!("Remaining non-Cargo artifacts (see PUBLISHING.md):");
         println!("  cargo xtask wasm test");
         println!("  (cd packages/zxcide && npm pack --dry-run && npm publish --access public)");
-        println!(
-            "  wkg oci push --annotation org.opencontainers.image.source=https://github.com/rektide/zxcide ghcr.io/rektide/zxcide:{version} target/wasm-dist/zxcide-component.wasm"
-        );
+        println!("  cargo xtask wasm push --dry-run && cargo xtask wasm push");
     }
 
     Ok(())
