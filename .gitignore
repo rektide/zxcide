@@ -1,5 +1,6 @@
 /target/
 /.test-agent/
+/packages/zxcide/dist/
 *.tracy
 /fuzz/target/
 /fuzz/corpus/

@@ -1,0 +1,47 @@
+{
+  "name": "zxcide",
+  "version": "0.2.0",
+  "description": "Fast, safe WebAssembly ZXC v9 lossless compression, decompression, archive inspection, seekable range extraction, and .zxd v2 dictionaries (+simd128).",
+  "license": "BSD-3-Clause",
+  "type": "module",
+  "sideEffects": false,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rektide/zxcide.git",
+    "directory": "packages/zxcide"
+  },
+  "keywords": [
+    "zxc",
+    "zxcide",
+    "compression",
+    "decompression",
+    "lossless",
+    "seekable",
+    "wasm",
+    "webassembly",
+    "simd"
+  ],
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "node": "./src/node.js",
+      "default": "./src/index.js"
+    },
+    "./wasm": "./dist/zxcide_wasm_bg.wasm",
+    "./package.json": "./package.json"
+  },
+  "types": "./src/index.d.ts",
+  "files": [
+    "src/",
+    "dist/zxcide_wasm.js",
+    "dist/zxcide_wasm_bg.wasm",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test test/zxcide.test.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
