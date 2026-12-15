@@ -17,6 +17,7 @@ cargo xtask <task> [options]
 | `tracy` | Capture phase timings for repeated upstream wide-Huffman frames (capture path, `--repeats`, `--port`) |
 | `interop` | Cross-decode frozen fixtures and generated cases with the C and Rust CLIs (see below) |
 | `component` | Build, validate, and bundle the release Wasm component (`--variant`, `--all`) |
+| `wasm` | Build and test both the npm `zxcide` WASM bundle and the `rektide:zxcide` WIT component (`build`, `test`) |
 | `bench` | Run Criterion for one backend — `native` or `component` (`--variant` for the guest ISA); pass Criterion arguments after `--` |
 | `compare` | Time one exact case end to end: native reusable buffers, native one-shot, then the component (default case `upstream-l7/decode`) |
 | `perf` | Capture one exact Criterion case with Linux `perf` |
@@ -37,12 +38,12 @@ cargo xtask interop --parallel-backend flume # cross-check one parallel transpor
 
 ## Local releases (`rolling-plz`)
 
-`cargo xtask release` wraps [`rolling-plz`](https://crates.io/crates/rolling-plz) (`cargo install --locked rolling-plz`) and [`rolling-plz.toml`](../rolling-plz.toml) for local sparse rolling releases with a manual changelog review step:
+`cargo xtask release` wraps [`rolling-plz`](https://crates.io/crates/rolling-plz) (`cargo install --locked rolling-plz`) and [`rolling-plz.toml`](../rolling-plz.toml) for local lockstep releases across Rust crates, `packages/zxcide/package.json`, and `crates/component/wit/world.wit` (full guide in [`PUBLISHING.md`](../PUBLISHING.md)):
 
 ```sh
-cargo xtask release prepare                  # run `rolling-plz update` and list changelogs vs. manifest bumps
+cargo xtask release prepare                  # or `--version <SEMVER>` for an explicit lockstep bump
 # review / edit crates/*/CHANGELOG.md, then commit changelogs separately from version bumps
-cargo xtask release check                    # fmt, clippy, strict rustdoc, tests, and `cargo publish --workspace --dry-run`
+cargo xtask release check --with-wasm        # version parity, fmt, clippy, strict rustdoc, tests, WASM tests, and publish dry-run
 jj bookmark set main -r @- && jj git push --bookmark main
 cargo xtask release publish                  # verify, tag, push tags, publish to crates.io, and create GitHub Releases
 ```

@@ -15,7 +15,7 @@ Pinned reference: **[hellobertrand/zxc](https://github.com/hellobertrand/zxc) at
 - **Three encoder policies:** `split` (default), `packed`, and `dense` (deeper match search with size-priced raw, RLE, and PivCo sections), all falling back to RAW whenever compression would expand a block.
 - **O(1) random access:** `--seekable` frames and `zxcide-seek` read arbitrary plaintext byte ranges across concatenated archives without decoding untouched blocks.
 - **Deterministic bounded parallelism:** `zxcide-parallel` runs ordered multi-worker encode and decode pipelines with bounded in-flight block slots, producing byte-identical archives regardless of worker count or transport.
-- **Zero-import WebAssembly Component:** Standalone WIT component (`zxcide:codec/buffers@0.1.0`) shipped in scalar, SIMD128, and relaxed-SIMD builds.
+- **WebAssembly (npm & zero-import WIT Component):** Plain ESM [`zxcide`](packages/zxcide/README.md) npm package (`+simd128`) and standalone `rektide:zxcide` WIT component (`ghcr.io/rektide/zxcide`) shipped in scalar, SIMD128, and relaxed-SIMD builds.
 - **Cross-checked against upstream C:** Guarded by the vendored v9 conformance corpus, bidirectional C oracle interop, seeded generated-case suites, Linux ARM64/RISC-V QEMU CI, and `cargo-fuzz` targets.
 
 ## Workspace crates
@@ -26,8 +26,9 @@ Pinned reference: **[hellobertrand/zxc](https://github.com/hellobertrand/zxc) at
 | `zxcide-seek` | [`crates/seek`](crates/seek) | Positioned `ReadAt` random-access reader (`Archive`, `FileSource`) for seekable single and concatenated frames |
 | `zxcide-parallel` | [`crates/parallel`](crates/parallel) | Bounded, ordered multi-worker streaming driver (Crossbeam default; optional Flume, Kanal, Crossfire, Rayon) |
 | `zxcide-cli` | [`crates/cli`](crates/cli) | `zxcide` CLI binary (`encode`, `decode`, `test`, `info`, `range`) |
-| `zxcide-component` | [`crates/component`](crates/component) | WebAssembly Component Model wrapper implementing [`zxcide:codec/buffers@0.1.0`](crates/component/wit/codec.wit) |
-| `xtask` | [`xtask`](xtask) | Dev automation for C interop, benchmarks, component builds, profiling, and fuzz smoke runs |
+| `zxcide-wasm` | [`crates/wasm`](crates/wasm) | `wasm-bindgen` (`+simd128`) adapter backing the [`zxcide`](packages/zxcide) npm package |
+| `zxcide-component` | [`crates/component`](crates/component) | WebAssembly Component Model wrapper implementing [`rektide:zxcide`](crates/component/wit/world.wit) |
+| `xtask` | [`xtask`](xtask) | Dev automation for C interop, benchmarks, WASM/component builds, profiling, fuzz smoke runs, and releases |
 
 ## CLI quick start
 
@@ -163,18 +164,19 @@ fn main() -> io::Result<()> {
 
 Build with `--no-default-features` (or `default-features = false` in `Cargo.toml`) to force the pure scalar codec without `merge-simd`.
 
-## WebAssembly component
+## WebAssembly (npm package & WIT component)
 
-Download the `zxcide-component` artifact from a successful **Codec checks** CI run, or build locally:
+- **npm package (`zxcide`):** Plain ESM (`+simd128`, Node.js, browsers, Vite/Webpack/esbuild, Deno, Bun, Cloudflare Workers) with TypeScript declarations in [`packages/zxcide`](packages/zxcide/README.md).
+- **WIT Component (`rektide:zxcide`):** Zero-import Component Model artifact published to `ghcr.io/rektide/zxcide` via `wkg oci push` (see [`PUBLISHING.md`](PUBLISHING.md)), or built locally:
 
 ```sh
 rustup target add wasm32-unknown-unknown
-cargo install --locked wasm-tools --version 1.245.1
-cargo xtask component --all
+cargo xtask wasm test                                # build & test npm WASM + rektide:zxcide WIT component (+simd128)
+cargo xtask component --all                          # cut scalar, simd128, and relaxed-simd builds into target/component/
 wasm-tools component wit target/component/zxcide.wasm
 ```
 
-`target/component/` contains three builds sharing the same [WIT contract](crates/component/wit/codec.wit) and BSD-3-Clause license:
+`target/component/` contains three builds sharing the same [WIT contract](crates/component/wit/world.wit) and BSD-3-Clause license:
 
 | File | Required Wasm features |
 | --- | --- |
@@ -184,11 +186,13 @@ wasm-tools component wit target/component/zxcide.wasm
 
 Plain `cargo xtask component` builds the scalar component; pass `--variant simd128` or `--variant relaxed-simd` to build a single target. See [strict vs relaxed measurements](doc/profiling/pivco-merge.md#strict-vs-relaxed-wasm-components) for runtime selection guidance.
 
-The `zxcide:codec/buffers@0.1.0` export takes and returns `list<u8>` with **no host imports**:
-- `encode` accepts `mode`, `block-log` (`12..=21`), `checksum`, and `seekable`.
-- `decode` accepts `max-output` (maximum cumulative plaintext bytes across frames) and returns `err(string)` on codec failure.
+The `rektide:zxcide` component exports `types` and `codec` with **no host imports**:
+- `encode` accepts `mode`, `dense-pricing`, `block-log` (`12..=21`), `checksum`, `seekable`, `favor-decode-speed` (`1..=100`), and an optional `.zxd` v2 `dictionary`.
+- `decode` accepts `max-output-size` and `dictionaries` for single or concatenated frames.
+- `inspect` reports per-frame and total archive metadata without decoding block payloads; `extract-range` performs O(1) random-access reads on seekable archives; `dictionary-id` validates `.zxd` v2 dictionaries.
+- Reusable `encoder` and `decoder` resources retain scratch buffers and parsed dictionaries across calls, returning structured `codec-error` values on failure.
 
-Both operations buffer a full job in memory and handle dictionary-free archives. See [benchmarking the component](doc/profiling/README.md#benchmark-the-component) for Wasmtime measurement and `perf` JIT profiling.
+See [benchmarking the component](doc/profiling/README.md#benchmark-the-component) for Wasmtime measurement and `perf` JIT profiling.
 
 ## Performance & profiling
 
@@ -245,7 +249,7 @@ The [upstream v9 conformance corpus](https://github.com/hellobertrand/zxc/tree/2
 ### Rustdoc
 
 ```sh
-RUSTDOCFLAGS="-D rustdoc::all" cargo doc --no-deps --locked --workspace --exclude zxcide-component
+RUSTDOCFLAGS="-D rustdoc::all" cargo doc --no-deps --locked --workspace --exclude zxcide-component --exclude zxcide-wasm
 RUSTDOCFLAGS="-D rustdoc::all" cargo doc --no-deps --locked -p zxcide-component --target wasm32-unknown-unknown
 ```
 
