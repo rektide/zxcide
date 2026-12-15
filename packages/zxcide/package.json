@@ -1,6 +1,6 @@
 {
   "name": "zxcide",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Fast, safe WebAssembly ZXC v9 lossless compression, decompression, archive inspection, seekable range extraction, and .zxd v2 dictionaries (+simd128).",
   "license": "BSD-3-Clause",
   "type": "module",

@@ -1,4 +1,4 @@
-package rektide:zxcide@0.2.0;
+package rektide:zxcide@0.3.0;
 
 interface types {
   /// Encoder match-search policy and block layout.

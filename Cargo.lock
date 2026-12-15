@@ -2243,7 +2243,7 @@ checksum = "32ac00cd3f8ec9c1d33fb3e7958a82df6989c42d747bd326c822b1d625283547"
 
 [[package]]
 name = "xtask"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -2282,7 +2282,7 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zxcide"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "criterion",
  "fearless_simd",
@@ -2292,7 +2292,7 @@ dependencies = [
 
 [[package]]
 name = "zxcide-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "clap",
  "tempfile",
@@ -2304,7 +2304,7 @@ dependencies = [
 
 [[package]]
 name = "zxcide-component"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "criterion",
  "wasmtime",
@@ -2315,7 +2315,7 @@ dependencies = [
 
 [[package]]
 name = "zxcide-parallel"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "criterion",
  "crossbeam-channel",
@@ -2331,7 +2331,7 @@ dependencies = [
 
 [[package]]
 name = "zxcide-seek"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "tracy-client",
  "zxcide",
@@ -2339,7 +2339,7 @@ dependencies = [
 
 [[package]]
 name = "zxcide-wasm"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "wasm-bindgen",
  "zxcide",

@@ -4,16 +4,16 @@ default-members = ["crates/codec", "crates/seek", "crates/parallel", "crates/cli
 resolver = "3"
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.89"
 license = "BSD-3-Clause"
 repository = "https://github.com/rektide/zxcide"
 
 [workspace.dependencies]
-zxcide = { path = "crates/codec", version = "0.2.0" }
-zxcide-seek = { path = "crates/seek", version = "0.2.0" }
-zxcide-parallel = { path = "crates/parallel", version = "0.2.0" }
+zxcide = { path = "crates/codec", version = "0.3.0" }
+zxcide-seek = { path = "crates/seek", version = "0.3.0" }
+zxcide-parallel = { path = "crates/parallel", version = "0.3.0" }
 tracy-client = { version = "0.19", default-features = false, features = ["enable", "ondemand", "only-localhost"] }
 wasm-bindgen = "=0.2.105"
 wit-bindgen = "0.64.0"
