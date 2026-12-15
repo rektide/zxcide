@@ -12,11 +12,18 @@ use std::{
     path::{Path, PathBuf},
 };
 use xshell::{Shell, cmd};
+mod comparison;
+mod corpus;
+mod host;
 mod interop;
 mod ledger;
+mod probes;
 mod release;
+mod runner;
 mod scorecard;
 mod smoke;
+mod upstream;
+mod util;
 mod wasm;
 
 #[derive(Clone, Copy, ValueEnum, PartialEq, Eq)]
@@ -51,36 +58,15 @@ impl Backend {
 #[command(name = "cargo xtask", about = "ZXC development tasks")]
 enum Task {
     /// Compare the current Rust CLI to pinned C on verified Silesia inputs.
-    ComparisonReport {
-        /// Measure only dickens and sao (otherwise all twelve files).
-        #[arg(long, conflicts_with = "files")]
-        quick: bool,
-        /// Comma-separated Silesia member names (otherwise all twelve files).
-        #[arg(long)]
-        files: Option<String>,
-        /// Comma-separated upstream compression levels (distinct, 1..7).
-        #[arg(long, default_value = "1,3,7")]
-        levels: String,
-        /// Comma-separated decode worker counts (distinct, 1..256).
-        #[arg(long, default_value = "1,2,3,4,6,8,12,16")]
-        decode_workers: String,
-        /// Also decode the selected fixed frames in a single launch per level.
-        #[arg(long)]
-        concat: bool,
-        /// Also measure the saved Rust executable from this completed run directory.
-        #[arg(long, value_name = "RUN_DIR")]
-        before: Option<PathBuf>,
-        /// Upstream C revision to fetch and build (default: pinned benchmark revision).
-        #[arg(long, value_name = "REV")]
-        ref_rev: Option<String>,
-        /// Upstream C Git repository URL or local path (default: hellobertrand/zxc).
-        #[arg(long, value_name = "URL_OR_PATH")]
-        ref_repo: Option<String>,
-    },
-    /// Run the pinned Silesia CLI scorecard (pass options after --).
-    Scorecard {
-        #[arg(last = true)]
-        args: Vec<OsString>,
+    ComparisonReport(comparison::ComparisonReportArgs),
+    /// Validate and re-render a completed comparison run's `raw.json` offline.
+    ComparisonRender(comparison::ComparisonRenderArgs),
+    /// Run the pinned Silesia CLI scorecard.
+    Scorecard(scorecard::ScorecardArgs),
+    /// Run standalone profiling and verification probes (`dense-decode`, `decode-tracy`).
+    Probe {
+        #[command(subcommand)]
+        action: probes::ProbeAction,
     },
     /// Rank native byte-movement sites and time the same cases without probes.
     Ledger {
@@ -193,42 +179,10 @@ fn main() -> Result<()> {
             .context("missing Cargo target directory")?,
     );
     match task {
-        Task::ComparisonReport {
-            quick,
-            files,
-            before,
-            levels,
-            decode_workers,
-            concat,
-            ref_rev,
-            ref_repo,
-        } => {
-            let mut run = cmd!(
-                sh,
-                "python3 -B xtask/comparison_report.py --target {target} --levels {levels} --decode-workers {decode_workers}"
-            );
-            if quick {
-                run = run.arg("--quick");
-            }
-            if let Some(files) = files {
-                run = run.arg("--files").arg(files);
-            }
-            if concat {
-                run = run.arg("--concat");
-            }
-            if let Some(before) = before {
-                run = run.arg("--before").arg(std::path::absolute(before)?);
-            }
-            if let Some(ref_rev) = ref_rev {
-                run = run.arg("--ref-rev").arg(ref_rev);
-            }
-            if let Some(ref_repo) = ref_repo {
-                run = run.arg("--ref-repo").arg(resolve_repo_arg(&ref_repo)?);
-            }
-            run.quiet().run()?;
-            Ok(())
-        }
-        Task::Scorecard { args } => scorecard::run(&args),
+        Task::ComparisonReport(args) => comparison::run(workspace, target, args),
+        Task::ComparisonRender(args) => comparison::run_render(args),
+        Task::Scorecard(args) => scorecard::run(args),
+        Task::Probe { action } => probes::run(workspace, action),
         Task::Ledger { component } => {
             let version = wasm::workspace_version(&metadata)?;
             ledger::run(&sh, target, &version, component)
@@ -251,7 +205,7 @@ fn main() -> Result<()> {
                     let rev =
                         interop::resolve_rev(ref_rev.as_deref(), env::var(interop::ORACLE_REV_ENV).ok().as_deref())?;
                     let repo = match ref_repo.as_deref() {
-                        Some(repo) => resolve_repo_arg(repo)?,
+                        Some(repo) => util::resolve_repo_arg(repo)?,
                         None => interop::REPO.to_owned(),
                     };
                     interop::oracle(&sh, target, &rev, &repo)?
@@ -494,15 +448,6 @@ fn perf(
     Ok(())
 }
 
-fn resolve_repo_arg(repo: &str) -> Result<String> {
-    let path = Path::new(repo);
-    if path.exists() {
-        Ok(std::path::absolute(path)?.to_string_lossy().into_owned())
-    } else {
-        Ok(repo.to_owned())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::Task;
@@ -557,17 +502,47 @@ mod tests {
         ])
         .unwrap();
         match task {
-            Task::ComparisonReport {
-                quick,
-                ref_rev,
-                ref_repo,
-                ..
-            } => {
-                assert!(quick);
-                assert_eq!(ref_rev.as_deref(), Some("5719a96f778226868b29dba621a8c4e302b74d7c"));
-                assert_eq!(ref_repo.as_deref(), Some("/tmp/zxc"));
+            Task::ComparisonReport(args) => {
+                assert!(args.quick);
+                assert_eq!(
+                    args.ref_rev.as_deref(),
+                    Some("5719a96f778226868b29dba621a8c4e302b74d7c")
+                );
+                assert_eq!(args.ref_repo.as_deref(), Some("/tmp/zxc"));
             }
             _ => panic!("expected ComparisonReport task"),
         }
+    }
+
+    #[test]
+    fn probe_and_render_subcommands_parse() {
+        assert!(Task::try_parse_from(["cargo-xtask", "comparison-render", "--format", "tsv", "raw.json"]).is_ok());
+        assert!(
+            Task::try_parse_from([
+                "cargo-xtask",
+                "probe",
+                "decode-tracy",
+                "events",
+                "rust",
+                "sao",
+                "events.csv"
+            ])
+            .is_ok()
+        );
+        assert!(
+            Task::try_parse_from([
+                "cargo-xtask",
+                "probe",
+                "dense-decode",
+                "sc.json",
+                "arcs",
+                "before",
+                "after",
+                "c",
+                "--passes",
+                "3"
+            ])
+            .is_ok()
+        );
     }
 }
