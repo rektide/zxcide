@@ -449,7 +449,11 @@ fn prepare(
             );
         }
 
-        cmd!(sh, "rolling-plz set-version {target_version}").run()?;
+        let version_args: Vec<String> = PUBLISHABLE_CRATES
+            .iter()
+            .map(|pkg| format!("{pkg}@{target_version}"))
+            .collect();
+        cmd!(sh, "rolling-plz set-version {version_args...}").run()?;
 
         let root_manifest_path = workspace.join("Cargo.toml");
         let root_manifest = fs::read_to_string(&root_manifest_path)
