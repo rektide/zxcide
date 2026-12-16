@@ -11,5 +11,5 @@
 *.db
 .beads-credential-key
 
-# Python bytecode caches from xtask scripts
+# Python bytecode caches from historical/local scripts
 __pycache__/

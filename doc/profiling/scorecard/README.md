@@ -9,15 +9,16 @@ sources:
   - { resource: 'opencode://ses_e0a84f44affeaEMU9gc5TU02Bd', title: Scorecard implementation and frozen snapshot measurements }
   - { resource: /doc/profiling/upstream-silesia.md, title: Earlier measurements and profile }
   - { resource: 'https://github.com/DataCompression/corpus-collection/tree/d59143a41cc7d65063a70e86063a3c39aeae6d9f/Silesia-Corpus', title: Pinned corpus source }
+  - { resource: 'agy://91ddaa9f-1f92-402b-b5b7-04aa923646e0', title: Updated scorecard CLI usage after Rust xtask reimplementation }
 ---
 
 # Silesia scorecard
 
-`cargo xtask scorecard` runs the CLI matrix against explicitly supplied binaries; it **never builds or chooses the working tree**. Python 3's standard library is required. Download is cached and the entire ZIP must match SHA-256 `1b39576418fa3ebb09cf0ceab59bf1cb9fa262c19d9dc6d3cda1e4fae7910a09`; corrupt cached files fail closed, not silently replaced. ZIP member names are fixed and the program hashes each extracted plaintext and generated archive. Download is from the pinned revision in the source metadata. Do not substitute another Silesia ZIP without deliberately updating the pin.
+`cargo xtask scorecard` runs the CLI matrix against explicitly supplied binaries; it **never builds or chooses the working tree**. Download is cached and the entire ZIP must match SHA-256 `1b39576418fa3ebb09cf0ceab59bf1cb9fa262c19d9dc6d3cda1e4fae7910a09`; corrupt cached files fail closed, not silently replaced. ZIP member names are fixed and the program hashes each extracted plaintext and generated archive. Download is from the pinned revision in the source metadata. Do not substitute another Silesia ZIP without deliberately updating the pin.
 
 ```sh
-cargo xtask scorecard -- --help
-cargo xtask scorecard -- \
+cargo xtask scorecard --help
+cargo xtask scorecard \
   --c-cli /absolute/path/to/c-zxc --rust-cli /absolute/path/to/zxcide \
   --c-build 'C revision, compiler and flags' \
   --rust-build 'Rust revision, compiler, features and flags' \

@@ -11,7 +11,9 @@ cargo xtask <task> [options]
 | Task | What it does |
 | --- | --- |
 | `comparison-report` | Compare the current Rust CLI to the pinned C reference on verified Silesia inputs (`--quick`, `--files`, `--levels`, `--decode-workers`, `--concat`, `--before RUN_DIR`, `--ref-rev REV`, `--ref-repo URL_OR_PATH`) |
-| `scorecard` | Run the pinned Silesia CLI scorecard; pass scorecard options after `--` |
+| `comparison-render` | Validate and re-render a completed comparison run's `raw.json` offline (`--format markdown\|tsv\|encode`) |
+| `scorecard` | Run the pinned Silesia CLI scorecard against explicitly supplied binaries (`--c-cli`, `--rust-cli`, `--c-build`, `--rust-build`, `--output`, `--full`, `--samples`, `--warmups`, `--seed`) |
+| `probe` | Standalone profiling and verification probes: `dense-decode` (frozen-scorecard decoder sweep) and `decode-tracy` (`build`, `events`, `pair`, `overhead`) |
 | `ledger` | Rank native byte-movement sites and time the same cases without probes (`--component` also times the wide-Huffman WIT boundary) |
 | `fuzz-smoke` | Seed each libFuzzer target from the pinned corpus and run a bounded smoke test (`--runs`, default 2000) |
 | `tracy` | Capture phase timings for repeated upstream wide-Huffman frames (capture path, `--repeats`, `--port`) |
