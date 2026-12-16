@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-16
+
+### Changed
+
+- Lockstep `0.4.0` minor release updating the workspace `zxcide` dependency to `0.4.0` alongside the `zxcide-wasm` npm package rename, `cargo xtask wasm push` OCI publishing, and Rust `xtask` tooling reimplementation.
+
 ## [0.3.0] - 2026-12-15
 
 ### Changed

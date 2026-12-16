@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-16
+
+### Changed
+
+- Lockstep `0.4.0` minor release updating workspace dependencies (`zxcide`, `zxcide-seek`, `zxcide-parallel`) to `0.4.0` alongside workspace WASM publishing (`zxcide-wasm`, `cargo xtask wasm push`) and Rust `xtask` tooling updates.
+
 ## [0.3.0] - 2026-12-15
 
 ### Changed

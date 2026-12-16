@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-16
+
+### Added
+
+- Add `cargo xtask wasm push` to publish the `rektide:zxcide` WIT component to `ghcr.io` with full standard OCI image annotations (`org.opencontainers.image.*`) and revision metadata.
+
+### Changed
+
+- Lockstep `0.4.0` minor release renaming the npm WASM package (`packages/zxcide`) to `zxcide-wasm` and syncing the `rektide:zxcide` WIT component (`ghcr.io/rektide/zxcide:0.4.0`).
+- Reimplement all active `xtask` Python benchmarking, scorecard, and decode/Tracy probe tooling in Rust (`comparison-report`, `comparison-render`, `scorecard`, and `probe` subcommands) and update maintained documentation.
+
 ## [0.3.0] - 2026-12-15
 
 ### Added
